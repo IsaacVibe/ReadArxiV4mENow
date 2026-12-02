@@ -1,79 +1,61 @@
-import collections
-import contextlib
+"""Archive compatibility checks for the shared RSS, list, and preview writer."""
 import importlib
-import io
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
+from daily_archive import merge_save, paper_id, paths
 
 ROOT = Path(__file__).resolve().parents[1]
+DAY = '2026-04-27'
 
 
 class ScraperOutputTests(unittest.TestCase):
     def setUp(self):
-        self.previous_directory = Path.cwd()
-        self.temp = tempfile.TemporaryDirectory()
-        os.chdir(self.temp.name)
-        self.addCleanup(self.temp.cleanup)
-        self.addCleanup(os.chdir, self.previous_directory)
-        self.sample = json.loads((ROOT / 'public/example-papers.json').read_text())
-        self.papers = self.sample['papers']
-        self.counts = collections.Counter(self.sample['subjects_counter'])
-
-    def save(self, module):
-        with contextlib.redirect_stdout(io.StringIO()):
-            module.save_to_markdown_and_json(self.papers, self.counts, '2026-04-27')
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(temp.name)
+        self.papers = json.loads((ROOT / 'public/example-papers.json').read_text())['papers']
 
     def test_monthly_outputs_and_relative_index(self):
-        for name in ('fetch_arxiv', 'fetch_arxiv_list'):
-            with self.subTest(name=name), tempfile.TemporaryDirectory(dir='.') as directory:
-                with change_directory(directory):
-                    module = importlib.import_module(name)
-                    self.save(module)
-                    path = Path('public/archive/202604/RAVEN_20260427.json')
-                    data = json.loads(path.read_text())
-                    self.assertEqual(data['papers'], self.papers)
-                    self.assertEqual(data['total'], 3)
-                    self.assertTrue(Path('public/archive/202604/astroph_2026-04-27.md').is_file())
-                    self.assertEqual(json.loads(Path('public/latest.json').read_text()),
-                                     {'latest_file': 'archive/202604/RAVEN_20260427.json'})
-                    path.write_text('{"personal-note":"keep this"}')
-                    before = {p: p.read_bytes() for p in Path('public').rglob('*') if p.is_file()}
-                    self.save(module)
-                    self.assertEqual(before, {p: p.read_bytes() for p in Path('public').rglob('*') if p.is_file()})
+        self.assertFalse(merge_save(DAY, self.papers))  # RSS is readable but provisional.
+        self.assertTrue(merge_save(DAY, self.papers, [paper_id(p) for p in self.papers]))
+        path, md = paths(DAY)
+        self.assertEqual(json.loads(path.read_text())['papers'], self.papers)
+        self.assertTrue(md.is_file())
+        runner = Path('automation/sync_latest.py')
+        runner.parent.mkdir()
+        shutil.copy2(ROOT / runner, runner)
+        subprocess.run([sys.executable, str(runner)], check=True, capture_output=True)
+        self.assertEqual(json.loads(Path('public/latest.json').read_text()),
+                         {'latest_file': 'archive/202604/RAVEN_20260427.json'})
 
-    def test_existing_legacy_or_partial_output_is_preserved(self):
-        for name in ('fetch_arxiv', 'fetch_arxiv_list'):
-            for filename in ('astroph_2026-04-27.md', 'public/RAVEN_20260427.json',
-                             'public/archive/202604/astroph_2026-04-27.md',
-                             'public/archive/202604/RAVEN_20260427.json'):
-                with self.subTest(name=name, filename=filename), tempfile.TemporaryDirectory(dir='.') as directory:
-                    with change_directory(directory):
-                        path = Path(filename)
-                        path.parent.mkdir(parents=True, exist_ok=True)
-                        path.write_text('keep existing contents')
-                        self.save(importlib.import_module(name))
-                        self.assertEqual(path.read_text(), 'keep existing contents')
-                        self.assertEqual([p for p in Path('.').rglob('*') if p.is_file()], [path])
+    def test_legacy_workspace_is_merged_in_place_with_notes(self):
+        legacy = Path('public/RAVEN_20260427.json')
+        legacy.parent.mkdir()
+        legacy.write_text(json.dumps({'date': DAY, 'papers': [dict(self.papers[0], aiSummary='keep')]}))
+        self.assertTrue(merge_save(DAY, self.papers, [paper_id(p) for p in self.papers]))
+        self.assertEqual(json.loads(legacy.read_text())['papers'][0]['aiSummary'], 'keep')
+        self.assertTrue(Path('astroph_2026-04-27.md').exists())
+        self.assertFalse(Path('public/archive').exists())
+
+    def test_unknown_workspace_structure_is_preserved(self):
+        path, _ = paths(DAY)
+        path.parent.mkdir(parents=True)
+        path.write_text('{"personal-note":"keep this"}')
+        with self.assertRaises(ValueError):
+            merge_save(DAY, self.papers)
+        self.assertEqual(path.read_text(), '{"personal-note":"keep this"}')
 
     def test_empty_result_does_not_create_outputs(self):
-        for name in ('fetch_arxiv', 'fetch_arxiv_list'):
-            with contextlib.redirect_stdout(io.StringIO()):
-                importlib.import_module(name).save_to_markdown_and_json([], collections.Counter(), None)
+        self.assertFalse(merge_save(DAY, []))
         self.assertEqual(list(Path('.').iterdir()), [])
-
-    def test_cli_skips_existing_day_before_network(self):
-        module = importlib.import_module('fetch_arxiv_list')
-        Path('astroph_2026-04-27.md').write_text('keep')
-        with patch('sys.argv', ['fetch_arxiv_list.py', '--date', '20260427']), \
-                patch.object(module, 'fetch_latest_from_list') as fetch, \
-                contextlib.redirect_stdout(io.StringIO()):
-            module.main()
-        fetch.assert_not_called()
 
     def test_date_validation(self):
         for name in ('fetch_arxiv', 'fetch_arxiv_list'):
@@ -81,17 +63,3 @@ class ScraperOutputTests(unittest.TestCase):
             self.assertEqual(module.parse_cli_date_yyyymmdd('20260427'), '2026-04-27')
             self.assertIsNone(module.parse_cli_date_yyyymmdd('20260230'))
             self.assertIsNone(module.parse_cli_date_yyyymmdd('2026-04-27'))
-
-
-@contextlib.contextmanager
-def change_directory(directory):
-    previous = Path.cwd()
-    os.chdir(directory)
-    try:
-        yield
-    finally:
-        os.chdir(previous)
-
-
-if __name__ == '__main__':
-    unittest.main()

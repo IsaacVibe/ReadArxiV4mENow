@@ -19,6 +19,8 @@ export interface DailyData {
   subjects_counter: Record<string, number>;
   papers: Paper[];
   dailySummary?: string;
+  earlyReading?: boolean;
+  earlyOverview?: { text: string; paperUrls: string[] };
   dailyPicks?: DailyPicks | null;
 }
 
@@ -120,7 +122,8 @@ export const useStore = create<AppState>((set) => ({
     });
   },
   updateDailySummary: (summary) => set((state) => ({
-    dailyData: state.dailyData ? { ...state.dailyData, dailySummary: summary, dailyPicks: null } : null
+    dailyData: state.dailyData ? { ...state.dailyData, dailySummary: summary, dailyPicks: null,
+      ...(state.dailyData.earlyReading ? { earlyOverview: { text: summary, paperUrls: state.dailyData.papers.map(p => p.url) } } : {}) } : null
   })),
   updateDailyPicks: (dailyPicks) => set(state => ({ dailyData: state.dailyData ? { ...state.dailyData, dailyPicks } : null })),
   updatePaperAiSummary: (url, aiSummary) => set((state) => {

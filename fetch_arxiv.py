@@ -5,7 +5,8 @@ import collections
 import datetime
 import os
 import time
-import json
+from daily_archive import merge_save, read_existing, complete
+from automation.sync_latest import main as sync_latest
 import email.utils
 import ssl
 import argparse
@@ -22,31 +23,6 @@ def parse_cli_date_yyyymmdd(s: Optional[str]) -> Optional[str]:
     except Exception:
         return None
 
-
-def get_output_paths(date_ymd: str):
-    date_obj = datetime.datetime.strptime(date_ymd, '%Y-%m-%d')
-    yyyymm = date_obj.strftime('%Y%m')
-    yyyymmdd = date_obj.strftime('%Y%m%d')
-    out_dir = os.path.join('public', 'archive', yyyymm)
-    md_filename = os.path.join(out_dir, f'astroph_{date_ymd}.md')
-    json_filename = os.path.join(out_dir, f'RAVEN_{yyyymmdd}.json')
-    rel_json = os.path.join('archive', yyyymm, f'RAVEN_{yyyymmdd}.json')
-    return out_dir, md_filename, json_filename, rel_json
-
-
-def outputs_exist(date_ymd: str) -> bool:
-    try:
-        out_dir, md_filename, json_filename, _rel = get_output_paths(date_ymd)
-    except Exception:
-        return False
-    legacy_md = f'astroph_{date_ymd}.md'
-    legacy_json = os.path.join('public', f'RAVEN_{datetime.datetime.strptime(date_ymd, "%Y-%m-%d").strftime("%Y%m%d")}.json')
-    return (
-        os.path.exists(md_filename)
-        or os.path.exists(json_filename)
-        or os.path.exists(legacy_md)
-        or os.path.exists(legacy_json)
-    )
 
 def resolve_ca_bundle_path(cli_ca_bundle: Optional[str]) -> Optional[str]:
     if cli_ca_bundle:
@@ -89,7 +65,7 @@ def fetch_latest_arxiv(opener):
     
     for attempt in range(max_retries):
         try:
-            with opener.open(req) as response:
+            with opener.open(req, timeout=20) as response:
                 xml_data = response.read()
             break
         except HTTPError as e:
@@ -117,7 +93,7 @@ def fetch_latest_arxiv(opener):
     if parsed_tuple:
         latest_date = datetime.datetime(*parsed_tuple[:6]).strftime('%Y-%m-%d')
     else:
-        latest_date = datetime.datetime.now().strftime('%Y-%m-%d')
+        raise ValueError('RSS 缺少有效公告日期，未保存')
     
     papers = []
     subjects_counter = collections.Counter()
@@ -160,64 +136,10 @@ def fetch_latest_arxiv(opener):
         
     return papers, subjects_counter, latest_date
 
-def save_to_markdown_and_json(papers, subjects_counter, latest_date):
-    if not papers:
-        print("No papers found.")
-        return
-
-    # 保存为 Markdown
-    if outputs_exist(latest_date):
-        print(f"Skip: outputs already exist for {latest_date}.")
-        return
-    out_dir, md_filename, json_filename, rel_json = get_output_paths(latest_date)
-    os.makedirs(out_dir, exist_ok=True)
-    with open(md_filename, 'w', encoding='utf-8') as f:
-        f.write(f'# arXiv astro-ph 最新论文汇总 ({latest_date})\n\n')
-        f.write(f"**生成时间:** {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n")
-        
-        f.write('## 数据统计\n')
-        f.write(f"- **今日文章总数:** {len(papers)} 篇\n")
-        f.write("- **子领域数量分布:**\n")
-        for cat, count in subjects_counter.most_common():
-            f.write(f"  - `{cat}`: {count} 篇\n")
-        f.write('\n')
-        
-        f.write('## 论文详细信息\n\n')
-        for i, p in enumerate(papers, 1):
-            f.write(f"### {i}. {p['title']}\n")
-            f.write(f"- **作者:** {', '.join(p['authors'])}\n")
-            f.write(f"- **分类:** {', '.join(p['categories'])}\n")
-            f.write(f"- **链接:** {p['url']}\n")
-            f.write(f"- **摘要:** {p['summary']}\n\n")
-            
-    print(f"Successfully saved {len(papers)} papers for {latest_date} to {md_filename}.")
-    
-    # 保存为 JSON，供前端 Web App 使用
-    data = {
-        "date": latest_date,
-        "total": len(papers),
-        "subjects_counter": dict(subjects_counter.most_common()),
-        "papers": papers
-    }
-    with open(json_filename, 'w', encoding='utf-8') as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-        
-    print(f"Successfully saved JSON data to {json_filename}.")
-    
-    # 将最新的文件名写入一个索引文件，供前端应用启动时读取
-    index_filename = os.path.join('public', 'latest.json')
-    with open(index_filename, 'w', encoding='utf-8') as f:
-        json.dump({"latest_file": rel_json}, f)
-
-    print("\n" + "="*50)
-    print("【下一步操作指南】")
-    print(f"数据已保存至 {md_filename} 以及 {json_filename}。")
-    print("你可以通过启动本地服务器，在网页中查看并使用 AI 进行深度阅读！")
-    print("="*50 + "\n")
-
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('--date', type=str, default=None, help='YYYYMMDD, e.g. 20260429')
+    ap.add_argument('--rss-day', help='只接收指定公告日期的 RSS（YYYY-MM-DD）')
     ap.add_argument('--ca-bundle', type=str, default=None)
     ap.add_argument('--insecure', action='store_true')
     args = ap.parse_args()
@@ -229,13 +151,9 @@ if __name__ == '__main__':
     if args.date and not target_date:
         raise SystemExit("Invalid --date. Expected YYYYMMDD, e.g. 20260429")
 
-    if target_date and outputs_exist(target_date):
-        print(f"Skip: outputs already exist for {target_date}.")
-        raise SystemExit(0)
-
     if target_date:
-        from fetch_arxiv_list import fetch_latest_from_list
-        papers, counter, latest_date = fetch_latest_from_list(
+        from fetch_arxiv_list import sync_from_list
+        verified = sync_from_list(
             target_date=target_date,
             max_papers=None,
             delay_base_s=1.2,
@@ -250,7 +168,15 @@ if __name__ == '__main__':
         )
     else:
         papers, counter, latest_date = fetch_latest_arxiv(opener)
-        if outputs_exist(latest_date):
-            print(f"Skip: outputs already exist for {latest_date}.")
+        if args.rss_day and latest_date and (args.rss_day != latest_date or not papers):
+            print(f'RSS 最近日期 {latest_date}，目标 {args.rss_day} 尚无论文')
+            raise SystemExit(3)
+        if not papers:
+            raise SystemExit('RSS 尚无指定日期的论文')
+        if complete(read_existing(latest_date)[0], latest_date):
             raise SystemExit(0)
-    save_to_markdown_and_json(papers, counter, latest_date)
+        merge_save(latest_date, papers)
+        print('RSS 数据可供阅读；下次启动将与 arXiv 周列表核对。')
+    sync_latest()
+    if target_date and not verified:
+        raise SystemExit('部分结果已保存，仍待复查')

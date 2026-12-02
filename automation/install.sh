@@ -2,7 +2,7 @@
 # =============================================================================
 # 安装 RAVEN 自动抓取任务（macOS launchd LaunchAgent）
 #
-#   bash automation/install.sh               # 安装并启用：工作日 10:30（北京时间）自动抓取
+#   bash automation/install.sh               # 安装并启用：工作日本地时间 10:30–13:00，每半小时检查
 #   bash automation/install.sh --run-now     # 安装后立刻触发一次，并等待日志验证链路
 #   bash automation/install.sh --dry-run     # 只打印将要安装的 plist，不做任何修改
 #   bash automation/install.sh --rebuild-app # 重新生成启动器 Applet（权限可能需要重新允许）
@@ -31,6 +31,7 @@ DEST_DIR="$HOME/Library/LaunchAgents"
 DEST="$DEST_DIR/$LABEL.plist"
 APP_DIR="$HOME/Library/Application Support/RAVEN"
 APP_PATH="$APP_DIR/RAVENAutomation.app"
+SCHEDULED_LAUNCH="$APP_DIR/scheduled_launch.sh"
 APP_MARKER="$APP_DIR/.project_dir"
 LAUNCHER_LOG="$HOME/Library/Logs/RAVENAutomation.log"
 UID_NUM="$(id -u)"
@@ -48,7 +49,8 @@ usage() {
 
 说明:
   任务标签: com.raven.arxiv.daily
-  触发时间: 每周一至周五 10:30（跟随系统时区，当前系统为 Asia/Shanghai）
+  触发时间: 每周一至周五 10:30–13:00，每半小时一次（跟随系统时区）
+  当天数据已完整则跳过；超过窗口的休眠补跑也跳过。
   实际执行: automation/run_daily.sh（由启动器 Applet 调用）
 EOF
 }
@@ -156,14 +158,16 @@ xml_escape() {
 }
 
 render_plist() {
-    local content project_xml app_xml home_xml
+    local content project_xml app_xml home_xml launcher_xml
     content="$(cat "$TEMPLATE")" || return 1
     project_xml="$(xml_escape "$PROJECT_DIR")"
     app_xml="$(xml_escape "$APP_PATH")"
     home_xml="$(xml_escape "$HOME")"
+    launcher_xml="$(xml_escape "$SCHEDULED_LAUNCH")"
     content="${content//__PROJECT_DIR__/$project_xml}"
     content="${content//__APP_PATH__/$app_xml}"
     content="${content//__HOME__/$home_xml}"
+    content="${content//__SCHEDULED_LAUNCH__/$launcher_xml}"
     printf '%s\n' "$content"
 }
 
@@ -189,7 +193,7 @@ if [ "$DRY_RUN" = "1" ]; then
     # 说明信息走 stderr，stdout 只输出 plist，便于重定向/校验
     echo "以下内容将安装到: $DEST" >&2
     echo "启动器 Applet: $APP_PATH" >&2
-    echo "任务标签: $LABEL | 触发: 周一至周五 10:30（系统时区 $(date +%Z)）" >&2
+    echo "任务标签: $LABEL | 触发: 周一至周五 10:30–13:00，每半小时一次（系统时区 $(env -u TZ date +%Z)）" >&2
     cat "$RENDERED"
     exit 0
 fi
@@ -234,6 +238,9 @@ fi
 # ---------------------------------------------------------------------------
 # 2) 安装并加载 launchd 任务
 # ---------------------------------------------------------------------------
+# Keep the authorized Applet unchanged; the local-time gate lives outside Desktop.
+cp "$SCRIPT_DIR/scheduled_launch.sh" "$SCHEDULED_LAUNCH" || exit 1
+chmod 755 "$SCHEDULED_LAUNCH" || exit 1
 mkdir -p "$DEST_DIR" || {
     echo "ERROR: 无法创建 $DEST_DIR"
     exit 1
@@ -266,7 +273,8 @@ fi
 echo "    plist:    $DEST"
 echo "    启动器:   $APP_PATH"
 echo "    项目目录: $PROJECT_DIR"
-echo "    计划:     每周一至周五 10:30（系统时区: $(date +%Z)）"
+echo "    计划:     每周一至周五 10:30、11:00、11:30、12:00、12:30、13:00（系统时区: $(env -u TZ date +%Z)）"
+echo "    重试:     每次一轮；当天数据完整后跳过；窗口外不补跑"
 echo "    抓取日志: $PROJECT_DIR/logs/raven_YYYYMMDD.log"
 echo "    启动器日志: $LAUNCHER_LOG"
 echo "    （launchd 的 stdout/stderr 日志只记录 /usr/bin/open 触发本身，抓取输出看上面的抓取日志）"
@@ -282,7 +290,8 @@ if [ "$RUN_NOW" = "1" ]; then
     BEFORE_LINES=0
     [ -f "$TODAY_LOG" ] && BEFORE_LINES="$(wc -l < "$TODAY_LOG" 2>/dev/null | tr -d ' ')"
     echo "▶ 立即触发一次并等待日志验证（首次请留意并允许桌面访问弹窗）..."
-    launchctl kickstart -k "$DOMAIN/$LABEL" || true
+    # Explicit manual runs are allowed outside the automatic schedule window.
+    open -g -n -a "$APP_PATH" || true
     VERIFIED=0
     for _ in $(seq 1 20); do
         sleep 2
@@ -303,5 +312,5 @@ if [ "$RUN_NOW" = "1" ]; then
     echo "   查看日志：tail -f \"$TODAY_LOG\""
 fi
 
-echo "提示: Mac 休眠时错过的任务会在唤醒后补跑；如需定时唤醒，见 README 的 pmset 一节。"
+echo "提示: Mac 休眠时错过的任务在窗口内唤醒后可补跑；超过 13:00 跳过。手动运行不受窗口限制。"
 exit 0

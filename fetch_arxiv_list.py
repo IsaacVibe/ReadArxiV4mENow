@@ -1,7 +1,8 @@
 import urllib.request
 from urllib.error import HTTPError, URLError
 from html.parser import HTMLParser
-import collections
+from daily_archive import complete, merge_save, paper_id, paths, read_existing
+from automation.sync_latest import main as sync_latest
 import datetime
 import os
 import time
@@ -14,6 +15,10 @@ import http.client
 import ssl
 import xml.etree.ElementTree as ET
 from typing import Optional, Dict
+
+
+class ListingNotPublished(ValueError):
+    pass
 
 
 def parse_h3_any_date(h3_text: str) -> Optional[str]:
@@ -69,32 +74,6 @@ def parse_cli_date_yyyymmdd(s: Optional[str]) -> Optional[str]:
         return datetime.datetime.strptime(t, '%Y%m%d').strftime('%Y-%m-%d')
     except Exception:
         return None
-
-
-def get_output_paths(date_ymd: str):
-    date_obj = datetime.datetime.strptime(date_ymd, '%Y-%m-%d')
-    yyyymm = date_obj.strftime('%Y%m')
-    yyyymmdd = date_obj.strftime('%Y%m%d')
-    out_dir = os.path.join('public', 'archive', yyyymm)
-    md_filename = os.path.join(out_dir, f'astroph_{date_ymd}.md')
-    json_filename = os.path.join(out_dir, f'RAVEN_{yyyymmdd}.json')
-    rel_json = os.path.join('archive', yyyymm, f'RAVEN_{yyyymmdd}.json')
-    return out_dir, md_filename, json_filename, rel_json
-
-
-def outputs_exist(date_ymd: str) -> bool:
-    try:
-        out_dir, md_filename, json_filename, _rel = get_output_paths(date_ymd)
-    except Exception:
-        return False
-    legacy_md = f'astroph_{date_ymd}.md'
-    legacy_json = os.path.join('public', f'RAVEN_{datetime.datetime.strptime(date_ymd, "%Y-%m-%d").strftime("%Y%m%d")}.json')
-    return (
-        os.path.exists(md_filename)
-        or os.path.exists(json_filename)
-        or os.path.exists(legacy_md)
-        or os.path.exists(legacy_json)
-    )
 
 
 def chunk_list(items: list[str], size: int) -> list[list[str]]:
@@ -192,6 +171,10 @@ class ArxivListParser(HTMLParser):
         self.current_authors = []
         self.current_subject_text = []
         self.items = []
+        self.day_counts = {}
+        self.day_ids = {}
+        self.abstract = []
+        self.in_abstract = False
         self._capture_text = False
         self._capture_mode = None
         self._author_link = False
@@ -227,6 +210,10 @@ class ArxivListParser(HTMLParser):
                 self.current_id = m.group(1)
             return
 
+        if self.current_section == 'dd' and tag == 'p' and 'mathjax' in attrs_dict.get('class', '').split():
+            self.in_abstract = True
+            return
+
         if self.current_section == 'dd' and tag == 'div':
             class_attr = attrs_dict.get('class', '')
             classes = class_attr.split()
@@ -256,6 +243,9 @@ class ArxivListParser(HTMLParser):
             dt = parse_h3_any_date(txt)
             if dt:
                 self.current_date = dt
+                counts = re.search(r'showing\s+(\d+)\s+of\s+(\d+)\s+entr(?:y|ies)', txt, re.I)
+                if counts:
+                    self.day_counts[dt] = tuple(map(int, counts.groups()))
             listing_type = parse_h3_listing_type(txt)
             if listing_type:
                 self.current_listing_type = listing_type
@@ -284,7 +274,12 @@ class ArxivListParser(HTMLParser):
             self._author_link = False
             return
 
+        if tag == 'p':
+            self.in_abstract = False
+
         if tag == 'dd':
+            if self.current_id:
+                self.day_ids.setdefault(self.current_date, []).append(self.current_id)
             effective_listing_type = self.current_item_listing_type or self.current_listing_type or 'new'
             if self.current_id and effective_listing_type in ('new', 'cross'):
                 title = self.current_title or ''
@@ -302,7 +297,10 @@ class ArxivListParser(HTMLParser):
                     'categories': category_codes,
                     'date': self.current_date,
                     'listing_type': effective_listing_type,
+                    'summary': ' '.join(''.join(self.abstract).split()),
                 })
+            self.abstract = []
+            self.in_abstract = False
             self.current_section = None
             self.current_item_listing_type = None
             self.current_dt_text = []
@@ -314,6 +312,10 @@ class ArxivListParser(HTMLParser):
     def handle_data(self, data):
         if self.in_h3:
             self.h3_text.append(data)
+            return
+
+        if self.in_abstract:
+            self.abstract.append(data)
             return
 
         if self.current_section == 'dt':
@@ -493,7 +495,7 @@ def save_resume_cache(cache_path: str, data: Dict[str, str]):
         json.dump(data, f, ensure_ascii=False, indent=2)
 
 
-def fetch_latest_from_list(
+def sync_from_list(
     max_papers: Optional[int] = None,
     target_date: Optional[str] = None,
     delay_base_s: float = 1.2,
@@ -509,43 +511,59 @@ def fetch_latest_from_list(
     ca_bundle: Optional[str] = None,
     insecure: bool = False,
 ):
-    url = 'https://arxiv.org/list/astro-ph/new?show=2000'
-    if target_date:
-        url = 'https://arxiv.org/list/astro-ph/pastweek?show=2000'
-    print(f"Fetching daily updates from arXiv list page... ({url})")
     opener = create_opener(ca_bundle, insecure)
-    html = fetch_bytes(opener, url, max_retries=max_retries, timeout=timeout).decode('utf-8', errors='replace')
 
-    parser = ArxivListParser()
-    parser.feed(html)
-    latest_date = target_date or parser.current_date or datetime.datetime.now().strftime('%Y-%m-%d')
+    def listing(section):
+        url = f'https://arxiv.org/list/astro-ph/{section}?show=2000'
+        parser = ArxivListParser()
+        parser.feed(fetch_bytes(opener, url, max_retries=max_retries, timeout=timeout).decode('utf-8'))
+        parser.close()
+        return parser
 
-    items = parser.items
-    if target_date:
-        items = [it for it in items if it.get('date') == target_date]
+    parser = listing('pastweek')
+    day = target_date or next(iter(parser.day_counts), None)
+    counts = parser.day_counts.get(day)
+    seen = parser.day_ids.get(day, [])
+    if day and parser.day_counts and day > max(parser.day_counts):
+        raise ListingNotPublished(f'{day}：arXiv 周列表最新为 {max(parser.day_counts)}，目标日期尚未发布')
+    if not seen or counts != (len(seen), len(seen)) or len(set(seen)) != len(seen):
+        raise ValueError(f'{day or "最新日期"}：周列表尚未发布或条目与公布总数不符，无法确认完整')
+    items = [it for it in parser.items if it['date'] == day]
+    listing_ids = sorted(it['id'] for it in items)
+    data, _ = read_existing(day)
+    if complete(data, day) and listing_ids == data.get('listingIds') and paths(day)[1].exists():
+        print(f'{day}：已核对 arXiv 列表，{len(listing_ids)} 篇均已保存，无需重写。')
+        return True
     if max_papers is not None:
         items = items[:max_papers]
-
+        if len(items) < len(listing_ids):
+            listing_ids = None  # An explicitly limited scrape cannot certify the day.
     papers = []
-    subjects_counter = collections.Counter()
-
     abs_cache_dir = os.path.join(cache_dir, 'abs')
-    resume_cache_path = os.path.join(cache_dir, f'resume_{latest_date.replace("-", "")}.json')
+    resume_cache_path = os.path.join(cache_dir, f'resume_{day.replace("-", "")}.json')
     cached_map = load_resume_cache(resume_cache_path) if resume else {}
 
     id_order = [it['id'] for it in items if it.get('id')]
-    cached_summary: Dict[str, str] = {}
+    cached_summary = {paper_id(p): (p.get('summary') or '').strip() for p in data.get('papers', [])}
+    if data.get('pendingOfficialMetadata'):
+        cached_summary.clear()  # Fetch official abstracts when promoting provisional entries.
     for arxiv_id in id_order:
-        cache_path = os.path.join(abs_cache_dir, f'{arxiv_id}.txt')
-        if resume and arxiv_id in cached_map:
-            cached_summary[arxiv_id] = cached_map[arxiv_id]
-        elif use_cache:
-            cached_text = read_text_file(cache_path)
-            if cached_text is not None:
-                cached_summary[arxiv_id] = cached_text.strip()
+        if not cached_summary.get(arxiv_id):
+            cache_path = os.path.join(abs_cache_dir, f'{arxiv_id}.txt')
+            cached_summary[arxiv_id] = (cached_map.get(arxiv_id, '').strip() or
+                                        ((read_text_file(cache_path) or '').strip() if use_cache else ''))
+
+    # Today's /new page contains abstracts inline. One request can fill a whole day.
+    if day == next(iter(parser.day_counts)) and any(not cached_summary.get(i) for i in id_order):
+        try:
+            for item in listing('new').items:
+                if item['date'] == day and item['summary']:
+                    cached_summary[item['id']] = item['summary']
+        except (OSError, RuntimeError, ValueError) as e:
+            print(f'无法读取当日内嵌摘要，改用 API：{e}')
 
     api_meta: Dict[str, dict] = {}
-    missing_ids = [i for i in id_order if cached_summary.get(i, '') == '']
+    missing_ids = [i for i in id_order if not cached_summary.get(i)]
     if use_api and missing_ids:
         batches = chunk_list(missing_ids, api_batch_size)
         for bi, batch in enumerate(batches, 1):
@@ -594,9 +612,6 @@ def fetch_latest_from_list(
         authors = meta.get('authors') or item.get('authors') or []
         cats = meta.get('categories') or item.get('categories') or []
 
-        for cat in cats:
-            subjects_counter[cat] += 1
-
         papers.append({
             'title': title,
             'authors': authors,
@@ -608,62 +623,7 @@ def fetch_latest_from_list(
     if resume:
         save_resume_cache(resume_cache_path, cached_map)
 
-    return papers, subjects_counter, latest_date
-
-
-def save_to_markdown_and_json(papers, subjects_counter, latest_date):
-    if not papers:
-        print("No papers found.")
-        return
-
-    if outputs_exist(latest_date):
-        print(f"Skip: outputs already exist for {latest_date}.")
-        return
-
-    out_dir, md_filename, json_filename, rel_json = get_output_paths(latest_date)
-    os.makedirs(out_dir, exist_ok=True)
-
-    with open(md_filename, 'w', encoding='utf-8') as f:
-        f.write(f'# arXiv astro-ph 最新论文汇总 ({latest_date})\n\n')
-        f.write(f"**生成时间:** {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n")
-
-        f.write('## 数据统计\n')
-        f.write(f"- **今日文章总数:** {len(papers)} 篇\n")
-        f.write("- **子领域数量分布:**\n")
-        for cat, count in subjects_counter.most_common():
-            f.write(f"  - `{cat}`: {count} 篇\n")
-        f.write('\n')
-
-        f.write('## 论文详细信息\n\n')
-        for i, p in enumerate(papers, 1):
-            f.write(f"### {i}. {p['title']}\n")
-            f.write(f"- **作者:** {', '.join(p['authors'])}\n")
-            f.write(f"- **分类:** {', '.join(p['categories'])}\n")
-            f.write(f"- **链接:** {p['url']}\n")
-            f.write(f"- **摘要:** {p['summary']}\n\n")
-
-    print(f"Successfully saved {len(papers)} papers for {latest_date} to {md_filename}.")
-
-    data = {
-        "date": latest_date,
-        "total": len(papers),
-        "subjects_counter": dict(subjects_counter.most_common()),
-        "papers": papers
-    }
-    with open(json_filename, 'w', encoding='utf-8') as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-
-    print(f"Successfully saved JSON data to {json_filename}.")
-
-    index_filename = os.path.join('public', 'latest.json')
-    with open(index_filename, 'w', encoding='utf-8') as f:
-        json.dump({"latest_file": rel_json}, f)
-
-    print("\n" + "="*50)
-    print("【下一步操作指南】")
-    print(f"数据已保存至 {md_filename} 以及 {json_filename}。")
-    print("你可以通过启动本地服务器，在网页中查看并使用 AI 进行深度阅读！")
-    print("="*50 + "\n")
+    return merge_save(day, papers, listing_ids)
 
 
 def main():
@@ -689,30 +649,12 @@ def main():
     if args.date and not target_date:
         raise SystemExit("Invalid --date. Expected YYYYMMDD, e.g. 20260429")
 
-    if target_date:
-        if outputs_exist(target_date):
-            print(f"Skip: outputs already exist for {target_date}.")
-            return
-    else:
-        ca_bundle = resolve_ca_bundle_path(args.ca_bundle)
-        opener = create_opener(ca_bundle, args.insecure)
-        try:
-            html = fetch_bytes(opener, 'https://arxiv.org/list/astro-ph/new?show=2000', max_retries=args.max_retries, timeout=args.timeout).decode('utf-8', errors='replace')
-            parser = ArxivListParser()
-            parser.feed(html)
-            latest_guess = parser.current_date or datetime.datetime.now().strftime('%Y-%m-%d')
-            if outputs_exist(latest_guess):
-                print(f"Skip: outputs already exist for {latest_guess}.")
-                return
-        except Exception as e:
-            print(f"Warning: failed to detect latest date before fetching: {e}")
-
     delay_base_s = args.delay_base
     if args.delay is not None:
         delay_base_s = args.delay
 
     ca_bundle = resolve_ca_bundle_path(args.ca_bundle)
-    papers, counter, latest_date = fetch_latest_from_list(
+    verified = sync_from_list(
         target_date=target_date,
         max_papers=args.max_papers,
         delay_base_s=delay_base_s,
@@ -728,8 +670,16 @@ def main():
         ca_bundle=ca_bundle,
         insecure=args.insecure,
     )
-    save_to_markdown_and_json(papers, counter, latest_date)
+    sync_latest()
+    if not verified:
+        raise SystemExit('已保留部分结果，仍待复查')
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except ListingNotPublished as e:
+        print(e)
+        raise SystemExit(3)
+    except (ValueError, RuntimeError, OSError) as e:
+        raise SystemExit(str(e))

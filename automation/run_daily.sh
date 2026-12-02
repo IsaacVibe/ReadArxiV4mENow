@@ -3,7 +3,7 @@
 # RAVEN arXiv 每日自动抓取包装脚本
 #
 # 由 macOS launchd 任务 com.raven.arxiv.daily 在工作日（周一至周五）
-# 北京时间 10:30 自动调用；也可以随时手动执行：
+# 本地时间 10:30–13:00 每半小时自动调用；也可以随时手动执行：
 #
 #   bash automation/run_daily.sh
 #
@@ -12,15 +12,16 @@
 #   2. 数据源：优先抓 arXiv 列表页（fetch_arxiv_list.py），因为 RSS 每天只在
 #      美东时间午夜（北京时间 12:00/13:00）刷新，上午 10:30 时 RSS 还是前一天的；
 #      若列表页没拿到当天数据，再快速尝试一次 RSS（fetch_arxiv.py）兜底；
-#   3. 重试：默认最多 3 次、间隔 15 分钟（应对 arXiv 延迟发布 / 网络抖动）；
+#   3. 默认每次只抓一轮；未成功由定时任务在下个半小时时点再次调用；
 #   4. 只认「当天的数据」为成功：抓不到就会继续重试；
 #   5. 抓取成功后同步 public/latest.json，保证前端总是指向最新数据；
 #   6. 全程写入 logs/raven_YYYYMMDD.log，并自动清理过期日志。
 #
 # 可选环境变量：
 #   RAVEN_PYTHON          指定 Python 解释器（默认自动探测 3.9+）
-#   RAVEN_MAX_ATTEMPTS    最多尝试次数，默认 3
-#   RAVEN_RETRY_DELAY_S   每次失败后的等待秒数，默认 900（15 分钟）
+#   RAVEN_MAX_ATTEMPTS    最多尝试次数，默认 1（定时重试由 launchd 调度）
+#   RAVEN_RETRY_DELAY_S   手动指定多次尝试时的等待秒数，默认 1800（30 分钟）
+#   RAVEN_EARLY_READING   目录未就绪时尝试官方 OAI 抢先阅读，默认 1
 #   RAVEN_FALLBACK_RSS    列表页没拿到时，是否再用 RSS 兜底（1=启用，0=关闭），默认 1
 #   RAVEN_FETCH_MAX_RETRIES  传给 fetch_arxiv_list.py 的网络重试次数，默认 6
 #   RAVEN_FETCH_TIMEOUT      传给 fetch_arxiv_list.py 的单次网络超时秒数，默认 30
@@ -71,9 +72,9 @@ sanitize_int() { # $1=变量名(仅用于提示) $2=值 $3=默认值
     esac
 }
 
-MAX_ATTEMPTS="$(sanitize_int RAVEN_MAX_ATTEMPTS "${RAVEN_MAX_ATTEMPTS:-3}" 3)"
+MAX_ATTEMPTS="$(sanitize_int RAVEN_MAX_ATTEMPTS "${RAVEN_MAX_ATTEMPTS:-1}" 1)"
 [ "$MAX_ATTEMPTS" -lt 1 ] 2>/dev/null && MAX_ATTEMPTS=1
-RETRY_DELAY_S="$(sanitize_int RAVEN_RETRY_DELAY_S "${RAVEN_RETRY_DELAY_S:-900}" 900)"
+RETRY_DELAY_S="$(sanitize_int RAVEN_RETRY_DELAY_S "${RAVEN_RETRY_DELAY_S:-1800}" 1800)"
 LOG_KEEP_DAYS="$(sanitize_int RAVEN_LOG_KEEP_DAYS "${RAVEN_LOG_KEEP_DAYS:-90}" 90)"
 FETCH_MAX_RETRIES="$(sanitize_int RAVEN_FETCH_MAX_RETRIES "${RAVEN_FETCH_MAX_RETRIES:-6}" 6)"
 FETCH_TIMEOUT="$(sanitize_int RAVEN_FETCH_TIMEOUT "${RAVEN_FETCH_TIMEOUT:-30}" 30)"
@@ -137,7 +138,7 @@ diagnose_failure() { # 根据当天日志尾部给出简短失败原因
         *"HTTP 429"*) printf 'arXiv API 限流（HTTP 429）' ;;
         *"nodename nor servname"*|*"Errno 8"*|*"timed out"*) printf '网络/DNS 异常' ;;
         *"No papers found"*) printf 'arXiv 尚未发布当天列表（可能延迟）' ;;
-        *"摘要缺失过多"*) printf '摘要不完整' ;;
+        *"周列表尚未发布"*) printf 'arXiv 目录未就绪' ;;
         *) printf '详见日志' ;;
     esac
 }
@@ -299,6 +300,8 @@ resolve_python() {
     local candidates="" candidate
     [ -n "${RAVEN_PYTHON:-}" ] && candidates="$RAVEN_PYTHON"
     candidates="$candidates $PROJECT_DIR/.venv/bin/python3"
+    # Prefer the macOS runtime before unrelated Conda installs with separate TLS settings.
+    [ "$(uname -s)" != Darwin ] || candidates="$candidates /usr/bin/python3"
     candidates="$candidates ${HOME:-}/anaconda3/bin/python3"
     candidates="$candidates ${HOME:-}/miniconda3/bin/python3"
     if command -v python3 >/dev/null 2>&1; then
@@ -327,10 +330,6 @@ resolve_python_into_global() {
 # ---------------------------------------------------------------------------
 today_json_path() {
     printf '%s' "$PROJECT_DIR/public/archive/$TODAY_YM/RAVEN_${TODAY_YMD}.json"
-}
-
-today_md_path() {
-    printf '%s' "$PROJECT_DIR/public/archive/$TODAY_YM/astroph_${TODAY_YMD_DASH}.md"
 }
 
 legacy_json_path() {
@@ -364,45 +363,8 @@ today_output_ok() {
     return 1
 }
 
-# 摘要完整度：非空摘要比例 >= 80% 才算完整（arXiv API 限流时曾出现大量空摘要）
-today_summary_coverage_ok() {
-    local f
-    f="$(today_json_path)"
-    [ -s "$f" ] || f="$(legacy_json_path)"
-    [ -s "$f" ] || return 1
-    "$PYTHON" - "$f" <<'PY' >/dev/null 2>&1
-import json
-import sys
-
-try:
-    with open(sys.argv[1], encoding='utf-8') as fh:
-        data = json.load(fh)
-except Exception:
-    sys.exit(1)
-
-papers = data.get('papers') if isinstance(data, dict) else None
-if not papers:
-    sys.exit(1)
-
-filled = sum(1 for p in papers if (p.get('summary') or '').strip())
-sys.exit(0 if filled / len(papers) >= 0.8 else 1)
-PY
-}
-
-# 清理当天不完整/损坏的输出（只清理「今天」的，绝不触碰历史数据）
-purge_incomplete_today() {
-    local json_file md_file legacy_file legacy_md_file
-    json_file="$(today_json_path)"
-    md_file="$(today_md_path)"
-    legacy_file="$(legacy_json_path)"
-    legacy_md_file="$PROJECT_DIR/astroph_${TODAY_YMD_DASH}.md"
-
-    if [ -f "$json_file" ] || [ -f "$md_file" ] || [ -f "$legacy_file" ] || [ -f "$legacy_md_file" ]; then
-        log "WARN：检测到不完整/损坏的今日数据，删除后重新抓取（只影响 ${TODAY_YMD_DASH}）"
-        rm -f "$json_file" "$md_file" "$legacy_file" "$legacy_md_file" 2>/dev/null || true
-        return 0
-    fi
-    return 1
+today_verified() {
+    "$PYTHON" "$PROJECT_DIR/daily_archive.py" "$TODAY_YMD_DASH"
 }
 
 # ---------------------------------------------------------------------------
@@ -444,7 +406,7 @@ main() {
     log "Python: $PYTHON ($("$PYTHON" --version 2>&1))"
 
     # 当天数据已完整：幂等跳过（不覆盖已有文件）
-    if today_output_ok && today_summary_coverage_ok; then
+    if [ "${1:-}" != "--recheck" ] && today_verified; then
         log "跳过：$TODAY_YMD_DASH 的数据已存在且完整，不覆盖"
         sync_latest
         log "完成（幂等跳过）"
@@ -456,12 +418,7 @@ main() {
         exit 0
     fi
 
-    # 存在当天文件但不完整（摘要缺失过多 / 写到一半被中断）：清理后重抓，避免坏数据被永久跳过
-    if purge_incomplete_today; then
-        sync_latest
-    fi
-
-    local attempt=1 rc=0 rc_rss=0
+    local attempt=1 rc=0 rc_rss=0 rc_oai=3
     while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
         # 主数据源：列表页（fetch_arxiv_list.py --date 今天）。
         # RSS 要到北京时间 12:00/13:00 才刷新，所以不适合作为 10:30 的首选。
@@ -471,33 +428,34 @@ main() {
         rc=${PIPESTATUS[0]}
         log "列表页尝试结束，退出码 $rc"
 
-        # 兜底：RSS（fetch_arxiv.py）。若 RSS 已刷新（例如手动在下午触发）也能凑效。
-        if ! today_output_ok && [ "$FALLBACK_RSS" = "1" ]; then
-            log "列表页未取到当天数据，兜底尝试 fetch_arxiv.py（arXiv RSS）"
-            "$PYTHON" "$PROJECT_DIR/fetch_arxiv.py" 2>&1 | tee -a "$LOG_FILE"
-            rc_rss=${PIPESTATUS[0]}
-            log "RSS 兜底尝试结束，退出码 $rc_rss"
+        # A saved candidate file is not proof that arXiv has published today's list.
+        if ! "$PYTHON" "$PROJECT_DIR/daily_archive.py" "$TODAY_YMD_DASH" --has-list; then
+            rc_oai=3
+            if [ "${RAVEN_EARLY_READING:-1}" != 0 ]; then
+                log "正式目录未就绪，检查 OAI 抢先阅读候选"
+                "$PYTHON" "$PROJECT_DIR/fetch_arxiv_oai.py" 2>&1 | tee -a "$LOG_FILE"
+                rc_oai=${PIPESTATUS[0]}
+            fi
+            rc_rss=1
+            if [ "$rc_oai" != 0 ] && [ "$FALLBACK_RSS" = "1" ]; then
+                log "列表页未就绪，检查 arXiv 当日 RSS"
+                "$PYTHON" "$PROJECT_DIR/fetch_arxiv.py" --rss-day "$TODAY_YMD_DASH" 2>&1 | tee -a "$LOG_FILE"
+                rc_rss=${PIPESTATUS[0]}
+            fi
         fi
 
-        if today_output_ok; then
-            if ! today_summary_coverage_ok; then
-                log "WARN：当天数据摘要缺失过多（arXiv API 可能被限流），删除后重试"
-                if purge_incomplete_today; then
-                    sync_latest
-                fi
-            else
-                ATTEMPTS_USED="$attempt"
-                log "SUCCESS：已生成 $TODAY_YMD_DASH 的论文数据"
-                sync_latest
-                log "完成，所用尝试次数：$attempt/$MAX_ATTEMPTS"
-                stats="$(paper_stats)"
-                total="${stats%%|*}"
-                filled="${stats##*|}"
-                duration_text="$(format_duration $(( $(date +%s) - START_EPOCH )))"
-                notify_result success "${TODAY_YMD_DASH} · ${total} 篇 · 摘要 ${filled}/${total} · 第 ${attempt} 次尝试 · ${duration_text}"
-                write_last_run success ""
-                exit 0
-            fi
+        if [ "$rc" = 0 ] && today_verified; then
+            ATTEMPTS_USED="$attempt"
+            log "SUCCESS：已核对 $TODAY_YMD_DASH 的论文数据"
+            sync_latest
+            log "完成，所用尝试次数：$attempt/$MAX_ATTEMPTS"
+            stats="$(paper_stats)"
+            total="${stats%%|*}"
+            filled="${stats##*|}"
+            duration_text="$(format_duration $(( $(date +%s) - START_EPOCH )))"
+            notify_result success "${TODAY_YMD_DASH} · ${total} 篇 · 摘要 ${filled}/${total} · 第 ${attempt} 次尝试 · ${duration_text}"
+            write_last_run success ""
+            exit 0
         fi
 
         if [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
@@ -508,10 +466,23 @@ main() {
     done
 
     ATTEMPTS_USED="$MAX_ATTEMPTS"
-    RESULT_REASON="$(diagnose_failure)"
-    log "FAILED：$MAX_ATTEMPTS 次尝试后仍未获得 $TODAY_YMD_DASH 的数据（原因：${RESULT_REASON}）"
+    if today_output_ok; then
+        RESULT_REASON="当日数据可阅读，尚待官方目录核对，下次继续复查"
+        log "${TODAY_YMD_DASH}：${RESULT_REASON}"
+        sync_latest
+        write_last_run unverified "$RESULT_REASON"
+        exit 0
+    elif [ "$rc" = 3 ] && [ "$rc_oai" = 3 ] && { [ "$FALLBACK_RSS" = 0 ] || [ "$rc_rss" = 3 ]; }; then
+        RESULT_REASON="arXiv 尚未发布当日论文；稍后可再次复查"
+        log "$RESULT_REASON"
+        write_last_run pending "$RESULT_REASON"
+        exit 0
+    else
+        RESULT_REASON="$(diagnose_failure)"
+    fi
+    log "FAILED：$MAX_ATTEMPTS 次尝试后仍未确认完整的 $TODAY_YMD_DASH 的数据（原因：${RESULT_REASON}）"
     log "排查建议：查看本日志中的网络报错；若 arXiv 当日休市（节假日）可忽略；也可手动运行 bash automation/run_daily.sh 复现"
-    notify_result failure "${TODAY_YMD_DASH} · 未取到数据 · ${RESULT_REASON} · 详见 logs/raven_${TODAY_YMD}.log"
+    notify_result failure "${TODAY_YMD_DASH} · ${RESULT_REASON} · 详见 logs/raven_${TODAY_YMD}.log"
     write_last_run failure "$RESULT_REASON"
     exit 1
 }

@@ -89,14 +89,15 @@ fi
 if [ "$WITH_WEB" = "1" ]; then
     echo
     echo ">>> 安装网页依赖（npm install）"
-    if command -v npm >/dev/null 2>&1; then
+    source "$SCRIPT_DIR/node_runtime.sh"
+    if raven_find_node "$PROJECT_DIR"; then
         if ( cd "$PROJECT_DIR" && npm install ); then
             echo "    网页依赖安装完成（node $(node -v 2>/dev/null || echo '?')）"
         else
             echo "    WARN: npm install 失败，请在本目录手动执行 npm install 查看报错"
         fi
     else
-        echo "    WARN: 未找到 node/npm，请先安装 Node.js 20.19+ 或 22.12+：https://nodejs.org/"
+        echo "    WARN: 未找到可用的 node/npm，请安装 Node.js LTS（20.19+ 或 22.12+，无需 Homebrew）：https://nodejs.org/"
     fi
 fi
 
@@ -105,7 +106,7 @@ echo "=========================================================="
 echo "下一步："
 echo "1. 第一次触发（10:30 或手动 bash automation/install.sh --run-now）时，"
 echo "   系统会询问「RAVENAutomation 想要访问你的桌面文件夹」，点「允许」即可。"
-echo "2. 以后每个工作日 10:30 自动抓取，完成后弹出系统通知汇报结果。"
+echo "2. 以后每个工作日本地时间 10:30–13:00 每半小时检查，数据完整后跳过。"
 if [ "$WITH_WEB" = "1" ]; then
     echo "3. 网页依赖已安装：双击 ArxivExplorer.app 即可抓取（如需要）+ 启动网页。"
 else

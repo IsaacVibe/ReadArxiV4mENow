@@ -49,5 +49,19 @@ export function parsePickReply(reply: string, papers: Paper[]): DailyPicks {
 }
 
 export function restorePicks(input: unknown, papers: Paper[]) {
+  // Historic awards are keyed by URL. A corrected roster can change category budgets;
+  // those budgets apply to a new generation, not to reading previously saved choices.
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const byUrl = new Map(papers.map(p => [p.url, p]));
+  const result: DailyPicks = {};
+  for (const [field, entries] of Object.entries(input)) {
+    if (!Array.isArray(entries)) continue;
+    const seen = new Set<string>();
+    result[field] = entries.filter(item => {
+      if (!item || typeof item.reason !== 'string' || !item.reason.trim() || !byUrl.get(item.url)?.categories.includes(field) || seen.has(item.url)) return false;
+      seen.add(item.url); return true;
+    }).map(({ url, reason }) => ({ url, reason }));
+  }
+  if (Object.values(result).some(list => list.length)) return result;
   try { return validate(input, papers, false); } catch { return null; }
 }

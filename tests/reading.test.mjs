@@ -118,3 +118,11 @@ test('daily field picks enforce local quotas and membership, preserve cross-list
   assert.deepEqual(normalizeWorkspace({...saved,papers:[...papers].reverse()}).dailyPicks,picks);
   assert.equal(normalizeWorkspace({...saved,dailyPicks:{A:[]}}).dailyPicks,null);
 });
+
+test('authoritative roster changes preserve valid highlights and historic mixed-conversation citation numbers', () => {
+  const url = 'https://arxiv.org/abs/2611.10001', removed = 'https://arxiv.org/abs/2611.10002';
+  const paper = { url, title: 'Kept', categories: ['astro-ph.GA'], authors: [], summary: 'Abstract' };
+  const state = normalizeWorkspace({ date: '2026-11-20', papers: [paper], dailyPicks: { 'astro-ph.GA': [{ url, reason: 'keep' }, { url: removed, reason: 'drop' }] } });
+  assert.deepEqual(state.dailyPicks, { 'astro-ph.GA': [{ url, reason: 'keep' }] });
+  assert.match(referenceDocuments([{ paper, source: { status: 'abstract', note: '' }, text: '' }], [removed, url]), /<paper reference="2">/);
+});

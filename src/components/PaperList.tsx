@@ -26,6 +26,7 @@ export function PaperList({ onRead, loading, error, onRetry, onOpen }: { onRead:
   const { papers, date, subjects, selected, busy } = useStore(useShallow(s => ({ papers: s.dailyData?.papers, date: s.dailyData?.date, subjects: s.dailyData?.subjects_counter, selected: s.selectedPapers, busy: s.generationTask })));
   const [search, setSearch] = useState('');
   const [categories, setCategories] = useState<string[]>([]);
+  const earlyReading = useStore(s => s.dailyData?.earlyReading);
   const dailyPicks = useStore(s => s.dailyData?.dailyPicks);
   const [onlyPicks, setOnlyPicks] = useState(false);
   const featured = useMemo(() => {
@@ -80,7 +81,7 @@ export function PaperList({ onRead, loading, error, onRetry, onOpen }: { onRead:
   };
 
   return <section className="paper-library" aria-label="论文库">
-    <div className="library-heading"><div><h1>论文库</h1>{date && <time>{date}</time>}</div><span className="count-label">{papers?.length || 0} 篇</span></div>
+    <div className="library-heading"><div><h1>{earlyReading ? '抢先阅读' : '论文库'}</h1>{date && <time>{date}</time>}</div><span className="count-label">{papers?.length || 0} 篇</span></div>
     <div className="library-tools">
       <div className="search-field"><Search size={17} /><input id="paper-search" type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索标题、作者、摘要或 arXiv ID" aria-label="搜索论文" />{search && <button className="icon-button" onClick={() => setSearch('')} aria-label="清除搜索"><X size={15} /></button>}</div>
       {!!papers?.length && <>

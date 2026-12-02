@@ -68,6 +68,8 @@ export function normalizeWorkspace(input: unknown): Workspace {
   const order = [...new Set([...strings(payload.conversationOrder), ...conversations.map(c => c.id)])].filter(id => ids.has(id));
   return {
     date: payload.date, papers, total: papers.length, subjects_counter: subjects,
+    ...(payload.earlyReading === true ? { earlyReading: true } : {}),
+    ...(typeof record(payload.earlyOverview).text === 'string' ? { earlyOverview: { text: record(payload.earlyOverview).text as string, paperUrls: strings(record(payload.earlyOverview).paperUrls) } } : {}),
     ...(typeof payload.dailySummary === 'string' ? { dailySummary: payload.dailySummary } : {}),
     ...(payload.dailyPicks != null ? { dailyPicks: restorePicks(payload.dailyPicks, papers) } : {}),
     conversations, conversationOrder: order,
