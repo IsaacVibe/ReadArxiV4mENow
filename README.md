@@ -1,69 +1,96 @@
 # RAVEN — Read ArxiV 4 mE Now
 
-本地运行的 arXiv 天体物理论文阅读助手，支持每日论文筛选、AI 摘要与上下文精读。
+RAVEN 是为天体物理研究者做的本地 arXiv 阅读台。早上先看 `astro-ph` 哪些新稿值得读，再把感兴趣的几篇放进同一个研究对话。论文、摘要和笔记留在同一份工作区里，第二天重新打开，还能从上次读到的地方继续。
 
-## 功能
+[每日工作流](#每日工作流) · [快速上手](#快速上手) · [抓取与保存](#抓取与保存)
 
-- 抓取最新 astro-ph 论文，按关键词、作者或领域筛选，多选阅读与比较。
-- 生成一句话摘要、今日亮点，进行多轮研究对话；支持 Markdown 和 LaTeX 公式。
-- 读取可用的 arXiv / ar5iv 网页原文，无需下载 PDF；原文不可用时明确仅依据摘要。
-- 自动保存 AI 摘要、亮点和对话到工作区 JSON，支持导入、导出与恢复。
-- 提供筛选／精读布局、可调分栏、浅色／深色主题，以及 80%–200% 整页缩放。
+![浅色筛选界面：左侧按子领域浏览论文，并展开高能天体精选的入选理由；右侧是今日研究概览。](docs/images/screening-light.png)
 
-## 安装
+*浅色 · 筛选。左栏莓紫色侧线表示领域精选，绿色勾选框表示已加入精读。图中取 2026 年 4 月 28 日的 9 篇公开论文演示；两张截图里的中文概览、推荐理由和问答均为据公开摘要编写的示例。*
 
-需要 Node.js 20.19+（或 22.12+）和 Python 3.9+。
+## 每日工作流
 
-Node.js 可从 [官网](https://nodejs.org/) 安装 LTS 版，自带 npm，无需 Homebrew。卸载 Homebrew 会同时移除由它安装的 Node.js；此时需重新安装。
+1. **看今天有什么。** 打开「今日亮点」，先读基于摘要生成的概览。按子领域筛选，或搜索标题、作者、摘要和 arXiv ID。「只看精选」可缩短列表；点开「精选」可看推荐理由。每个领域以约 20% 为目标，上限 30%；不足 4 篇不设名额，也可以少选或不选。
+2. **从略读转入精读。** 勾选一篇或多篇，可先生成「一句话摘要」。点「进入精读」查看所选论文，再点「精读已选」或直接提问。多选适合问具体的比较问题，例如“两篇论文对吸积率的假设有什么不同？”
+3. **核对回答，再留下笔记。** 精读优先取 arXiv 或 ar5iv 的网页正文，不下载 PDF。展开回答下的「本次回答的资料依据」，可以逐篇看到用的是网页正文、原文节选还是仅有摘要。对话保留论文编号，可以切回旧会话继续追问。
+
+![深色精读界面：围绕灯塔脉冲星细丝的偏振观测提问，回答中渲染了数学符号，并展开资料依据，标明本例仅据摘要。](docs/images/reading-dark.png)
+
+*深色 · 精读。这个例子只有摘要，因此回答下方显示「0/1 篇取得网页正文」。顶栏可切换主题或跟随系统；`Aa` 可将整页缩放至 80%–200%，两栏宽度可拖动调整。*
+
+## 快速上手
+
+**先试界面只需 Node.js**（20.x 至少 20.19，22.x 至少 22.12，或更高的主版本）。安装包自带 npm。克隆后执行：
 
 ```bash
 git clone https://github.com/IsaacVibe/ReadArxiV4mENow.git
 cd ReadArxiV4mENow
 npm ci
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-cp env.example .env
-```
-
-在 `.env` 中配置兼容 OpenAI Chat Completions 的模型服务：
-
-```env
-VITE_LLM_BASE_URL=http://localhost:11434/v1
-VITE_LLM_MODEL=your-model-name
-VITE_LLM_API_KEY=
-```
-
-将地址和模型名改为实际服务支持的值；服务需允许浏览器跨域请求，本地免密服务可将密钥留空。修改配置后重启网页服务。`.env` 不进入 Git，但密钥会进入浏览器代码，因此仅用于个人本地运行，不要公开含真实密钥的构建产物。
-
-## 使用
-
-在项目目录运行：
-
-```bash
-source .venv/bin/activate
-python fetch_arxiv_list.py
 npm run dev
 ```
 
-打开终端显示的地址，默认 [http://localhost:5173/](http://localhost:5173/)。未抓取数据时会显示 3 篇公开论文示例。
+打开终端显示的本地地址（默认 `http://localhost:5173`）。新克隆会加载 **3 篇公开示例论文**，搜索、筛选和查看摘要都不需要模型密钥。`npm run dev` 只开网页，不会顺带抓取当天论文。
 
-1. 在左栏搜索、筛选并勾选论文，点击「一句话摘要」或「进入精读」。
-2. 点击「今日亮点」生成概览，再由模型结合概览和摘要评选各领域论文。每个领域以约 20% 为目标，不超过 30%，不足 4 篇时不设名额。左栏用莓紫色侧线标记精选论文，点击「精选」可展开查看理由，也可「只看精选」。已有旧概览可点「补选领域精选」，无需重写总结；结果随工作区 JSON 保存。精读区可提问并切换会话。
-3. 使用顶栏 `Aa` 调整整页缩放。外观默认跟随系统；macOS 设为「自动」时，网页随系统昼夜切换。顶栏主题按钮依次切换自动、浅色、深色。
-
-每日数据位于 `public/archive/YYYYMM/`，包含 JSON 和 Markdown，`public/latest.json` 指向最新论文。手动启动会按 arXiv 当天公布的条目数与论文 ID 复查。缺少的论文追加在末尾，缺失的原始摘要自动补齐，已有阅读记录保留。
-
-打开 `ArxivExplorer` 时，如果当天的正式目录还没发布，启动器会自动尝试「抢先阅读」，无需手动切换。它从 arXiv 官方 OAI-PMH 接口筛选首次投稿的天文论文，作为当天的候选。旧稿修订、补录元数据不回写历史 JSON 或 Markdown；没有新候选时再查当天官方 RSS。正式名单发布后按 ID 继承笔记和精选，保留抢先版概览及原编号。节假日或延迟公告的论文以正式名单补齐。设置 `RAVEN_EARLY_READING=0` 可关闭抢先阅读。其他抓取方式：
+**要抓取每日论文**，另需 Python 3.9+。在项目目录执行一次：
 
 ```bash
-python fetch_arxiv_list.py --date YYYYMMDD          # 复查仍在 arXiv 周列表中的某一天
-python fetch_arxiv.py                              # RSS 抓取
-python fetch_arxiv_ids.py 2402.07716 2503.23047      # 指定 arXiv ID
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
 ```
 
-默认加载的项目 JSON 会自动写回，一句话摘要、亮点和对话保存在 JSON 中，配套 Markdown 不同步。通过「打开工作区」关联的可写文件也会自动保存；示例数据和「导入 JSON 副本」请使用「导出」。下次打开同一 JSON 即可恢复记录，保存状态见顶栏。
+在 macOS 上，之后运行 `bash start_app.sh` 即可核对当天目录、启动或复用网页服务并打开浏览器。喜欢双击启动的，可在项目目录执行一次 `osacompile -o ArxivExplorer.app ArxivExplorer.applescript`，并将生成的 App 留在该目录。也可以在已激活的 Python 环境中运行 `python fetch_arxiv_list.py` 抓取最近一期正式目录，再用 `npm run dev` 打开网页。
 
-macOS 可运行 `bash start_app.sh` 一键抓取并启动网页。需要工作日本地时间 10:30–13:00 自动抓取时，运行 `bash automation/install.sh`；首次按系统提示授权，时间跟随系统时区。10:30 起每半小时检查一次，13:00 为最后一次；当天数据完整后跳过，超过窗口的休眠补跑也跳过。卸载使用 `bash automation/uninstall.sh`。
+**要使用 AI 摘要、精选和对话**，在项目根目录新建 `.env`（也可从 `env.example` 复制），填写兼容 OpenAI Chat Completions 的服务。例如，使用本机 Ollama 时：
 
-启动器会自动寻找系统、nvm、fnm、Volta 或项目 `.runtime/node/bin` 中的 Node.js/npm，也可通过 `RAVEN_NODE_BIN` 指定目录。项目内的运行环境不会提交到 Git；网页启动日志在 `logs/web.log`。若只使用项目内的 Node.js，需要手动运行 npm 命令时，先执行 `source automation/node_runtime.sh && raven_find_node "$PWD"`。
+```dotenv
+VITE_LLM_BASE_URL=http://localhost:11434/v1
+VITE_LLM_MODEL=your-local-model
+VITE_LLM_API_KEY=
+```
+
+模型名换成服务中实际可用的名称；免密服务可留空 Key。服务需允许浏览器跨域请求（CORS）。修改 `.env` 后重启网页服务。
+
+> 工作区保存在本机，但使用云端模型时，提问及所需的论文内容会发往所配置的服务。`VITE_` 密钥对浏览器可见；不要公开分享带真实密钥的构建产物或网页服务。
+
+## 抓取与保存
+
+<details>
+<summary><strong>正式目录还没发布：「抢先阅读」怎么工作？</strong></summary>
+
+`ArxivExplorer`、`bash start_app.sh` 和定时抓取都会先查当天的 arXiv 正式目录。目录尚未就绪时，默认通过官方 OAI-PMH 接口寻找符合投稿时段的天文首次投稿；找到候选后，左栏标题变为「抢先阅读」。没有新候选时再查当天官方 RSS。如果仍无当天数据，网页可继续打开已有的最近一期。
+
+下次手动启动会重新核对正式名单，补齐缺失论文和摘要。正式收录的论文按 arXiv ID 继承一句话摘要和精选；未收录的候选不留在正式论文列表中。已有的抢先版概览连同原编号保留，避免旧引用错指论文。OAI 中旧稿的修订不会触发回写历史归档。要单次关闭抢先阅读，可运行 `RAVEN_EARLY_READING=0 bash start_app.sh`。
+
+</details>
+
+<details>
+<summary><strong>macOS 工作日定时抓取，以及手动补抓</strong></summary>
+
+运行 `bash automation/install.sh` 并按系统提示授权。工作日按本地时间 **10:30 至 13:00** 每半小时检查一次；当天数据完整后，后续检查跳过。需要停用时运行 `bash automation/uninstall.sh`。
+
+在已激活的 Python 环境中，也可以手动指定来源：
+
+```bash
+python fetch_arxiv_list.py --date YYYYMMDD       # 复查仍在 arXiv 周列表中的指定日期
+python fetch_arxiv.py                            # 抓取官方 RSS
+python fetch_arxiv_ids.py 2402.07716 2503.23047   # 按 ID 生成单独的论文 JSON
+```
+
+如果启动器找不到 npm，可用 `RAVEN_NODE_BIN` 指定包含 `node` 和 `npm` 的目录。网页启动日志在 `logs/web.log`。
+
+</details>
+
+<details>
+<summary><strong>哪些内容会自动保存？</strong></summary>
+
+每日归档位于 `public/archive/YYYYMM/`；`public/latest.json` 指向最新一期。JSON 保存论文和阅读记录，配套 Markdown 是论文清单，不随 AI 对话更新。
+
+| 当前打开的数据 | 怎样保留改动 |
+| --- | --- |
+| 默认加载的可写项目归档、通过「打开工作区」关联的可写 JSON | 一句话摘要、今日亮点、领域精选和对话自动写回。下次打开同一 JSON 即可恢复。 |
+| 内置示例、「导入 JSON 副本」，或浏览器未取得写入权限 | 点击顶栏「导出」保存副本。 |
+
+顶栏会显示「自动保存」「已保存」或「请导出保存」。旧归档如果已有概览但没有精选，可在「今日亮点」里点「补选领域精选」，无需重新生成概览。
+
+</details>
