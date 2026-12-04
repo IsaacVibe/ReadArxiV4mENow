@@ -18,6 +18,7 @@ export function useWorkspace() {
   const loadController = useRef<AbortController>();
   const fileInput = useRef<HTMLInputElement>(null);
   const writeRef = useRef<() => void>(() => undefined);
+  const linkedFileText = useRef<string | null>(null);
   const serverTarget = useRef<ServerWorkspaceTarget | null>(null);
   const importIntent = useRef<'open' | 'copy'>('copy');
 
@@ -25,29 +26,37 @@ export function useWorkspace() {
     loadController.current?.abort();
     const controller = new AbortController(); loadController.current = controller;
     setLoading(true); setLoadError('');
+    let archiveUnavailable = false;
     const get = async (path: string) => {
       const response = await fetch(path, { signal: controller.signal, cache: 'no-store' });
-      if (!response.ok) throw new Error('source unavailable');
+      if (!response.ok) {
+        if (path === '/latest.json' && response.status === 503) archiveUnavailable = true;
+        throw new Error('source unavailable');
+      }
       return response.json() as Promise<unknown>;
     };
     try {
       let target: ServerWorkspaceTarget | null = null;
-      const getWorkspace = async (path: string) => {
+      const getWorkspace = async (path: string, external = false) => {
         try {
           const result = await loadServerWorkspace(path.replace(/^\//, ''), controller.signal);
           const data = normalizeWorkspace(result.workspace);
           target = result.target;
           return data;
-        } catch { return normalizeWorkspace(await get(path)); }
+        } catch {
+          if (external) { archiveUnavailable = true; return undefined; }
+          return normalizeWorkspace(await get(path));
+        }
       };
       let latest: unknown;
       try {
-        const index = await get('/latest.json') as { latest_file?: unknown };
+        const index = await get('/latest.json') as { latest_file?: unknown; external_archive?: boolean };
         if (typeof index.latest_file === 'string') {
           const url = new URL(index.latest_file, window.location.origin);
-          if (url.origin === window.location.origin) latest = await getWorkspace(url.pathname);
+          if (url.origin === window.location.origin) latest = await getWorkspace(url.pathname, index.external_archive === true);
         }
       } catch { /* A broken index must not prevent the next source. */ }
+      if (archiveUnavailable) throw new Error('存档目录暂不可用，请检查挂载或云盘同步后重试。');
       let data = latest;
       for (const fallback of ['/papers.json', '/example-papers.json']) {
         if (data || controller.signal.aborted) break;
@@ -85,9 +94,10 @@ export function useWorkspace() {
         if (!current()) return;
         try {
           if (handle) {
+            if (linkedFileText.current !== await (await handle.getFile()).text()) throw new Error('原文件已变化。请导出当前记录，重新打开文件后继续。');
             const writable = await handle.createWritable();
             if (!current()) { await writable.abort(); return; }
-            await writable.write(snapshot); await writable.close();
+            await writable.write(snapshot); await writable.close(); linkedFileText.current = snapshot;
           } else if (target) await saveServerWorkspace(target, snapshot);
           if (unchanged()) { setSaveState('saved'); setSavedAt(new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })); }
         } catch (error) {
@@ -131,11 +141,12 @@ export function useWorkspace() {
       const current = useStore.getState();
       const hasNotes = current.conversationOrder.length > 0 || !!current.dailyData?.dailySummary || current.dailyData?.papers.some(p => !!p.aiSummary);
       if (hasNotes && saveState !== 'saved' && saveState !== 'linked' && !window.confirm('打开其他工作区会替换当前页面内容。尚未保存的研究记录请先导出。仍要继续打开吗？')) return;
-      const target = !handle && linkProjectFile ? await findServerWorkspace(file.name, json) : null;
+      const target = linkProjectFile ? await findServerWorkspace(file.name, json) : null;
       loadController.current?.abort();
       serverTarget.current = target;
       useStore.getState().hydrateWorkspace(workspace);
-      useStore.getState().setWorkspaceFileHandle(handle);
+      linkedFileText.current = handle && !target ? text : null;
+      useStore.getState().setWorkspaceFileHandle(target ? null : handle);
       setFilename(target?.path || file.name); setSaveState(handle || target ? 'linked' : 'local'); setSavedAt(''); setLoading(false); setLoadError('');
       setNotice(handle || target ? '工作区已打开，后续改动将自动写回此文件。' : '已导入副本。此浏览器未开启文件写回，请通过导出保存改动。');
     } catch (error) { setNotice(error instanceof Error ? error.message : '无法打开文件，当前工作区保持不变。'); }

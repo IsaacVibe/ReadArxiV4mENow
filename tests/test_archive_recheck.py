@@ -62,6 +62,19 @@ class RecheckTests(unittest.TestCase):
         self.assertEqual(self.run_sync([B, A], 2), (True, 1))
         self.assertEqual(before, [(p.stat().st_mtime_ns, p.read_bytes()) for p in [self.md, self.path]])
 
+    def test_probe_detects_same_count_replacement_but_does_not_rewrite_unchanged(self):
+        self.run_sync([B], 1)
+        before = self.path.stat().st_mtime_ns
+        with patch.object(crawler, 'fetch_bytes', return_value=listing([B], 1, 'new')) as get:
+            with self.assertRaises(crawler.ListingUnchanged):
+                crawler.sync_from_list(target_date=DAY, probe=True)
+            self.assertEqual(get.call_count, 1)
+            self.assertEqual(self.path.stat().st_mtime_ns, before)
+        with patch.object(crawler, 'fetch_bytes', return_value=listing([A], 1, 'new')) as get:
+            self.assertTrue(crawler.sync_from_list(target_date=DAY, probe=True))
+            self.assertEqual(get.call_count, 1)
+            self.assertEqual(json.loads(self.path.read_bytes())['listingIds'], [A])
+
     def test_truncated_duplicate_or_offline_listing_preserves_both_files(self):
         before = self.path.read_bytes(), self.md.read_bytes()
         for ids, count in [([A], 2), ([A, A], 2), ([], 1)]:

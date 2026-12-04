@@ -17,6 +17,12 @@ import sys
 
 def main() -> int:
     project_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if os.environ.get("RAVEN_ARCHIVE_DIR") is not None or os.path.isfile(os.path.join(project_dir, ".raven-archive")):
+        if project_dir not in sys.path: sys.path.insert(0, project_dir)
+        from daily_archive import archive_root
+        archive_root(project_dir)  # Fail rather than fall back to a local archive.
+        # The web server discovers the newest YYYYMM/RAVEN_YYYYMMDD.json on read.
+        return 0
     public_dir = os.path.join(project_dir, 'public')
     if not os.path.isdir(public_dir):
         print('WARN: public/ 目录不存在，latest.json 未修改')

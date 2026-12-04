@@ -11,8 +11,24 @@ import sys
 import tempfile
 
 
+def archive_root(project=None):
+    """Machine-local configuration; never silently recreate an unavailable volume."""
+    config = Path(project or '.') / '.raven-archive'
+    value = os.environ.get('RAVEN_ARCHIVE_DIR')
+    if value is None and config.exists(): value = config.read_text(encoding='utf-8').strip()
+    if value is None: return None  # Backward compatibility for unconfigured legacy installs.
+    root = Path(value).expanduser()
+    if not value or not root.is_absolute() or not root.is_dir():
+        raise ValueError('存档目录不可用，请确认挂载/下载状态或重新配置。')
+    return root.resolve()
+
+
 def paths(day):
     stamp = date.fromisoformat(day).strftime('%Y%m%d')
+    root = archive_root()
+    if root:
+        directory = root / stamp[:6]
+        return directory / f'RAVEN_{stamp}.json', directory / f'astroph_{day}.md'
     archive = Path('public/archive') / stamp[:6] / f'RAVEN_{stamp}.json'
     legacy = Path('public') / archive.name
     path = legacy if legacy.exists() and not archive.exists() else archive
@@ -70,7 +86,7 @@ def staged(path, content):
 
 def backup(path, raw):
     if raw is not None:
-        directory = Path('logs/archive-recovery')
+        directory = path.parent / 'recovery' if archive_root() else Path('logs/archive-recovery')
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         copy = directory / f'{path.name}.{hashlib.sha256(raw).hexdigest()[:16]}.bak'
         if not copy.exists():

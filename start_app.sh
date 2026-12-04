@@ -2,7 +2,7 @@
 # =============================================================================
 # RAVEN 一键启动脚本（被 ArxivExplorer.app / ArxivExplorer.applescript 调用）
 #
-# 手动启动复查当天目录；目录无变化且摘要完整时直接复用。
+# 默认只阅读；加 --fetch 时才手动核对与补抓。
 #   1. 等待已在运行的定时抓取（最多 180 秒）；
 #   2. 对比远程目录和本地工作区，增量补抓；网络不可用时保留原件；
 #   3. 同步 public/latest.json，启动/复用 Vite，打开网页。
@@ -28,7 +28,12 @@ source "$DIR/automation/node_runtime.sh"
 export TZ="${RAVEN_TZ:-Asia/Shanghai}"
 TODAY_YMD="$(date +%Y%m%d)"
 
-# 手动启动始终核对上游目录：哪怕上一次完整，发布方也可能随后补充条目。
+# Configure storage on first interactive launch. Opening normally only reads it.
+if [ -z "${RAVEN_ARCHIVE_DIR:-}" ] && [ ! -f .raven-archive ] && [ -t 0 ]; then
+    "$PY" configure_archive.py || exit 1
+fi
+if [ "${1:-}" = --fetch ]; then
+# 显式抓取时始终核对上游目录：哪怕上一次完整，发布方也可能随后补充条目。
 # 如果定时抓取正在运行，给它时间完成，再复用同一个带锁的抓取入口。
 waited=0
 while [ -s .raven_automation.lock/pid ] && kill -0 "$(cat .raven_automation.lock/pid)" 2>/dev/null && [ "$waited" -lt 180 ]; do
@@ -43,20 +48,7 @@ if ! RAVEN_MAX_ATTEMPTS=1 RAVEN_RETRY_DELAY_S=0 RAVEN_FETCH_MAX_RETRIES=2 \
     echo "⚠️ 本次未能确认抓取完整，将打开已保存的数据；下次启动会再次复查。"
 fi
 
-# 同步 public/latest.json，保证前端指向最新文件
-if ! "$PY" automation/sync_latest.py; then
-    echo "⚠️ 同步 latest.json 失败，继续尝试打开网页。"
 fi
-
-# 打印即将打开的数据版本，便于确认用的是 launchd 的结果
-"$PY" - <<'PY' || true
-import json
-try:
-    d = json.load(open('public/latest.json', encoding='utf-8'))
-    print(f"📄 当前数据: {d.get('latest_file')}")
-except Exception:
-    print("📄 当前数据: (无 latest.json)")
-PY
 
 # 启动/复用 Vite 开发服务器
 SERVER_URL="http://localhost:5173"

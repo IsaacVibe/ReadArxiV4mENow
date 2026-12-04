@@ -62,3 +62,15 @@ test('reject cross-site requests, missing grants, traversal, symlinks, example f
   await symlink(outside, join(root, 'RAVEN_symlink.json'));
   assert.equal((await request({}, 'RAVEN_symlink.json')).status, 403);
 });
+test('external monthly archive discovers latest and saves a note across a roster refresh', async t => {
+  const root=await mkdtemp(join(directory,'external-')); await mkdir(join(root,'209901'));
+  const path=join(root,'209901/RAVEN_20990101.json'); await writeFile(path, JSON.stringify(fixture));
+  const handle=createWorkspaceMiddleware(root,true); const server=createServer((req,res)=>void handle(req,res,()=>res.end()));
+  server.listen(0,'127.0.0.1'); await once(server,'listening'); t.after(()=>new Promise(r=>{server.close(r);server.closeAllConnections();}));
+  const host=`http://127.0.0.1:${server.address().port}`; const latest=await (await fetch(host+'/latest.json')).json();
+  assert.equal(latest.latest_file,'archive/209901/RAVEN_20990101.json'); const url=host+'/api/workspace?path='+latest.latest_file;
+  const headers={'X-Raven-Workspace':'1'}; const grant=await (await fetch(url,{headers})).json();
+  await writeFile(path,JSON.stringify({...fixture,papers:[...fixture.papers,{title:'New official paper',url:'https://arxiv.org/abs/2099.00002'}]}));
+  grant.workspace.papers[0].aiSummary='my note'; const saved=await fetch(url,{method:'PUT',headers:{...headers,'Content-Type':'application/json','If-Match':grant.version,'X-Raven-Token':grant.token},body:JSON.stringify(grant.workspace)});
+  assert.equal(saved.status,200);const live=JSON.parse(await readFile(path));assert.equal(live.papers.length,2);assert.equal(live.papers[0].aiSummary,'my note');
+});

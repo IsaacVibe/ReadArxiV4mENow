@@ -1,8 +1,7 @@
 # RAVEN 自动抓取：Linux/服务器 cron 示例，使用本机系统时区。
 # macOS 使用 bash automation/install.sh；无需另设 cron。
 # 将以下三行加入 crontab -e，并替换为实际项目路径。
-# 工作日 09:30、10:00、10:30、11:00、12:00、13:00、14:00、15:00；已成功则跳过。
-# cron 不补跑休眠期间错过的任务。每次只抓一轮，由下一个时点重试。
-30 9 * * 1-5 cd "$HOME/Desktop/DailyArxiv" && RAVEN_MAX_ATTEMPTS=1 /bin/bash automation/run_daily.sh >> logs/cron.log 2>&1
-0,30 10 * * 1-5 cd "$HOME/Desktop/DailyArxiv" && RAVEN_MAX_ATTEMPTS=1 /bin/bash automation/run_daily.sh >> logs/cron.log 2>&1
-0 11-15 * * 1-5 cd "$HOME/Desktop/DailyArxiv" && RAVEN_MAX_ATTEMPTS=1 /bin/bash automation/run_daily.sh >> logs/cron.log 2>&1
+# 工作日 09:30–15:00 每 15 分钟；新增时段只检查主站。
+30,45 9 * * 1-5 cd "$HOME/Desktop/DailyArxiv" && /bin/bash automation/run_daily.sh --scheduled >> logs/cron.log 2>&1
+*/15 10-14 * * 1-5 cd "$HOME/Desktop/DailyArxiv" && /bin/bash automation/run_daily.sh --scheduled >> logs/cron.log 2>&1
+0 15 * * 1-5 cd "$HOME/Desktop/DailyArxiv" && /bin/bash automation/run_daily.sh --scheduled >> logs/cron.log 2>&1

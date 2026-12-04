@@ -3,7 +3,7 @@
 # RAVEN arXiv 每日自动抓取包装脚本
 #
 # 由 macOS launchd 任务 com.raven.arxiv.daily 在工作日（周一至周五）
-# 本地时间 09:30–11:00 每半小时自动调用，之后整点至 15:00；也可以随时手动执行：
+# 本地时间 09:30–15:00 每 15 分钟核对正式名单；也可以随时手动执行：
 #
 #   bash automation/run_daily.sh
 #
@@ -47,6 +47,12 @@ export TZ="${RAVEN_TZ:-Asia/Shanghai}"
 TODAY_YMD="$(TZ="$TZ" date +%Y%m%d)"
 TODAY_YMD_DASH="$(TZ="$TZ" date +%Y-%m-%d)"
 TODAY_YM="$(TZ="$TZ" date +%Y%m)"
+if [ -z "${RAVEN_ARCHIVE_DIR+x}" ] && [ -f .raven-archive ]; then
+    export RAVEN_ARCHIVE_DIR="$(cat .raven-archive)"
+fi
+if [ "${RAVEN_ARCHIVE_DIR+x}" ] && { [[ "$RAVEN_ARCHIVE_DIR" != /* ]] || [ ! -d "$RAVEN_ARCHIVE_DIR" ]; }; then
+    echo '存档目录不可用，未写入数据。' >&2; exit 1
+fi
 
 # ---------------------------------------------------------------------------
 # 日志
@@ -336,10 +342,11 @@ resolve_python_into_global() {
 # 今日数据完整性判断（优先看 public/archive/YYYYMM/RAVEN_YYYYMMDD.json）
 # ---------------------------------------------------------------------------
 today_json_path() {
-    printf '%s' "$PROJECT_DIR/public/archive/$TODAY_YM/RAVEN_${TODAY_YMD}.json"
+    printf '%s' "${RAVEN_ARCHIVE_DIR:-$PROJECT_DIR/public/archive}/$TODAY_YM/RAVEN_${TODAY_YMD}.json"
 }
 
 legacy_json_path() {
+    if [ -n "${RAVEN_ARCHIVE_DIR:-}" ]; then today_json_path; return; fi
     printf '%s' "$PROJECT_DIR/public/RAVEN_${TODAY_YMD}.json"
 }
 
@@ -412,6 +419,30 @@ main() {
     fi
     log "Python: $PYTHON ($("$PYTHON" --version 2>&1))"
 
+    # Extra quarter-hour checks never use OAI/RSS. The old slots still run the
+    # full fallback and report workflow, including the noon snapshot on an outage.
+    local mode="${1:-}" regular=0 clock hh mm probe_rc
+    if [ "$mode" = --scheduled ]; then
+        clock="$(env -u TZ date +%H%M)"
+        hh=$((10#${clock:0:2})); mm=$((10#${clock:2:2}))
+        if (( mm < 15 || (hh < 11 && mm >= 30 && mm < 45) )); then regular=1; fi
+        if (( ! regular )) || today_verified; then mode=--probe; fi
+    fi
+    if [ "$mode" = --probe ]; then
+        "$PYTHON" "$PROJECT_DIR/fetch_arxiv_list.py" --probe --date "$TODAY_YMD" --max-retries 1 --timeout "$FETCH_TIMEOUT" 2>&1 | tee -a "$LOG_FILE"
+        probe_rc=${PIPESTATUS[0]}
+        case "$probe_rc" in
+            0) finish_run success '主站正式数据已同步' ;;
+            4) if (( regular )); then finish_run skip '正式名单无变动'; fi ;;
+            3) log '轻量检查：尚无当日正式名单，保留现有数据' ;;
+            *) log '轻量检查未完成，保留归档，等待下个时段' ;;
+        esac
+        if (( regular && probe_rc != 0 && probe_rc != 4 )); then
+            # A remote check must not block a noon report based on verified local data.
+            "$PYTHON" "$PROJECT_DIR/research_report.py" --scheduled >>"$LOG_FILE" 2>&1 || log '午报等待下次重试'
+        fi
+        return 0
+    fi
     # 当天数据已完整：幂等跳过（不覆盖已有文件）
     if [ "${1:-}" != "--recheck" ] && today_verified; then
         log "跳过：$TODAY_YMD_DASH 的数据已存在且完整，不覆盖"

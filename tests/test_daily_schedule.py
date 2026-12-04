@@ -15,12 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DailyScheduleTests(unittest.TestCase):
-    def test_calendar_has_exactly_eight_slots_per_weekday(self):
+    def test_calendar_has_quarter_hour_slots_per_weekday(self):
         data = plistlib.loads((ROOT / "automation/com.raven.arxiv.daily.plist.template").read_bytes())
         expected = {(d, h, m) for d in range(1, 6)
-                    for h, m in [(9, 30), (10, 0), (10, 30), (11, 0), (12, 0), (13, 0), (14, 0), (15, 0)]}
+                    for h, m in (divmod(t, 60) for t in range(570, 901, 15))}
         slots = data["StartCalendarInterval"]
-        self.assertEqual(len(slots), 40)
+        self.assertEqual(len(slots), 115)
         self.assertEqual({(s["Weekday"], s["Hour"], s["Minute"]) for s in slots}, expected)
         self.assertNotIn("TZ", data["EnvironmentVariables"])
         self.assertEqual(data["ProgramArguments"][1], "__SCHEDULED_LAUNCH__")
@@ -81,6 +81,23 @@ out.write_text(json.dumps({'date': now.date().isoformat(), 'total': 1, 'listingS
                 self.assertEqual((project / "fetch-count").read_text(), "x")
                 self.assertEqual(hashlib.sha256(data.read_bytes()).hexdigest(), before)
 
+    def test_extra_slot_checks_only_listing_and_noon_still_runs_report(self):
+        with tempfile.TemporaryDirectory() as folder:
+            proj = Path(folder); (proj / 'automation').mkdir(); (proj / 'bin').mkdir()
+            shutil.copy2(ROOT / 'automation/run_daily.sh', proj / 'automation')
+            (proj / 'daily_archive.py').write_text('import sys; sys.exit(0)')
+            (proj / 'fetch_arxiv_list.py').write_text("from pathlib import Path\nimport sys\nassert '--probe' in sys.argv\nraise SystemExit(int(Path('code').read_text()))")
+            for name in ('fetch_arxiv_oai.py','fetch_arxiv.py','research_report.py'):
+                (proj/name).write_text("from pathlib import Path; Path(__file__+'.used').touch()")
+            fake = proj / 'bin/date'
+            fake.write_text('#!/bin/bash\nif [ "$1" = +%H%M ]; then echo "$SLOT"; else exec /bin/date "$@"; fi\n'); fake.chmod(0o755)
+            for slot, rc, report in [('1215',3,False),('1245',4,False),('1200',4,True),('1230',0,True)]:
+                (proj/'code').write_text(str(rc)); marker=proj/'research_report.py.used'; marker.unlink(missing_ok=True)
+                env={**os.environ,'PATH':str(fake.parent)+':'+os.environ['PATH'],'SLOT':slot,'RAVEN_PYTHON':sys.executable,'RAVEN_NOTIFY':'0'}
+                result=subprocess.run(['/bin/bash',str(proj/'automation/run_daily.sh'),'--scheduled'],env=env,capture_output=True,text=True)
+                self.assertEqual(result.returncode,0,result.stdout+result.stderr); self.assertEqual(marker.exists(),report)
+                self.assertFalse((proj/'fetch_arxiv_oai.py.used').exists()); self.assertFalse((proj/'fetch_arxiv.py.used').exists())
+
     def test_official_sources_pending_then_rss_then_verified_list(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
@@ -133,7 +150,7 @@ paper = dict(url='https://arxiv.org/abs/'+key, title='T', summary='S', authors=[
             env = {k: v for k, v in os.environ.items() if not k.startswith('RAVEN_')}
             env.update(RAVEN_PYTHON=sys.executable, RAVEN_TZ='UTC', RAVEN_NO_SERVER='1', RAVEN_NO_OPEN='1')
             def launch():
-                result = subprocess.run(['/bin/bash', str(project / 'start_app.sh')], env=env,
+                result = subprocess.run(['/bin/bash', str(project / 'start_app.sh'), '--fetch'], env=env,
                                         capture_output=True, text=True, timeout=20)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 index = json.loads((project / 'public/latest.json').read_text())

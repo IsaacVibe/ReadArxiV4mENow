@@ -1,7 +1,7 @@
 import urllib.request
 from urllib.error import HTTPError, URLError
 from html.parser import HTMLParser
-from daily_archive import has_new_roster, complete, merge_save, paper_id, paths, read_existing
+from daily_archive import archive_root, has_new_roster, complete, merge_save, paper_id, paths, read_existing
 from automation.sync_latest import main as sync_latest
 import datetime
 import os
@@ -15,6 +15,10 @@ import http.client
 from arxiv_tls import CertificateError, check_certificate_error, create_opener, resolve_ca_bundle_path
 import xml.etree.ElementTree as ET
 from typing import Optional, Dict
+
+
+class ListingUnchanged(Exception):
+    """A complete local archive matches the remote New submissions IDs."""
 
 
 class ListingNotPublished(ValueError):
@@ -482,6 +486,7 @@ def sync_from_list(
     resume: bool = True,
     ca_bundle: Optional[str] = None,
     insecure: bool = False,
+    probe: bool = False,
 ):
     opener = create_opener(ca_bundle, insecure)
 
@@ -514,12 +519,16 @@ def sync_from_list(
         raise ListingNotPublished(f'{day}：当日页显示 {parser.current_date}，没有可核对的目标日期新稿名单')
     if complete(data, day) and listing_ids == data.get('listingIds') and paths(day)[1].exists():
         print(f'{day}：已核对 arXiv 列表，{len(listing_ids)} 篇均已保存，无需重写。')
+        if probe:
+            raise ListingUnchanged
         return True
     if max_papers is not None:
         items = items[:max_papers]
         if len(items) < len(listing_ids):
             listing_ids = None  # An explicitly limited scrape cannot certify the day.
     papers = []
+    root = archive_root()
+    if root and cache_dir == '.cache_raven_arxiv': cache_dir = str(root / day[:7].replace('-', '') / '.cache')
     abs_cache_dir = os.path.join(cache_dir, 'abs')
     resume_cache_path = os.path.join(cache_dir, f'resume_{day.replace("-", "")}.json')
     cached_map = load_resume_cache(resume_cache_path) if resume else {}
@@ -609,6 +618,7 @@ def sync_from_list(
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--date', type=str, default=None, help='YYYYMMDD, e.g. 20260429')
+    ap.add_argument('--probe', action='store_true', help='Exit 4 on unchanged official IDs, without synchronizing the index')
     ap.add_argument('--max-papers', type=int, default=None)
     ap.add_argument('--delay', type=float, default=None)
     ap.add_argument('--delay-base', type=float, default=1.2)
@@ -649,6 +659,7 @@ def main():
         resume=not args.no_resume,
         ca_bundle=ca_bundle,
         insecure=args.insecure,
+        probe=args.probe,
     )
     sync_latest()
     if not verified:
@@ -658,6 +669,8 @@ def main():
 if __name__ == '__main__':
     try:
         main()
+    except ListingUnchanged:
+        raise SystemExit(4)
     except ListingNotPublished as e:
         print(e)
         raise SystemExit(3)

@@ -18,7 +18,7 @@ export async function loadServerWorkspace(path: string, signal: AbortSignal) {
 // Match the complete JSON, not merely its filename, before linking the original.
 export async function findServerWorkspace(filename: string, original: unknown) {
   if (!/^RAVEN_[\w-]+\.json$|^papers\.json$/.test(filename)) return null;
-  const month = /^RAVEN_(\d{6})\d{2}\.json$/.exec(filename)?.[1];
+  const month = /^RAVEN_(?:IDS_)?(\d{6})\d{2}(?:_\d{6})?\.json$/.exec(filename)?.[1];
   const candidates = [...(month ? [`archive/${month}/${filename}`] : []), filename];
   for (const path of candidates) {
     try {

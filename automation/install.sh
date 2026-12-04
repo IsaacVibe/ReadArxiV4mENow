@@ -2,7 +2,7 @@
 # =============================================================================
 # 安装 RAVEN 自动抓取任务（macOS launchd LaunchAgent）
 #
-#   bash automation/install.sh               # 安装并启用：工作日本地时间 09:30–11:00 每半小时检查，之后每小时至 15:00
+#   bash automation/install.sh               # 安装并启用：工作日本地时间 09:30–15:00 每 15 分钟
 #   bash automation/install.sh --run-now     # 安装后立刻触发一次，并等待日志验证链路
 #   bash automation/install.sh --dry-run     # 只打印将要安装的 plist，不做任何修改
 #   bash automation/install.sh --rebuild-app # 重新生成启动器 Applet（权限可能需要重新允许）
@@ -49,8 +49,8 @@ usage() {
 
 说明:
   任务标签: com.raven.arxiv.daily
-  触发时间: 每周一至周五 09:30–11:00 每半小时一次，之后整点至 15:00（跟随系统时区）
-  当天数据已完整则跳过；超过窗口的休眠补跑也跳过。
+  触发时间: 每周一至周五 09:30–15:00 每 15 分钟（跟随系统时区）
+  正式名单未变则不改归档；超过窗口的休眠补跑也跳过。
   实际执行: automation/run_daily.sh（由启动器 Applet 调用）
 EOF
 }
@@ -107,7 +107,7 @@ on run
         do shell script "printf '%s\\n' " & quoted form of (stamp & " launcher start") & " >> " & quoted form of logPath
     end try
     try
-        do shell script "cd '$PROJECT_DIR' && /bin/bash automation/run_daily.sh"
+        do shell script "cd '$PROJECT_DIR' && /bin/bash automation/run_daily.sh --scheduled"
     on error errMsg number errNum
         try
             do shell script "printf '%s\\n' " & quoted form of (stamp & " launcher error: " & errMsg & " (code " & errNum & ")") & " >> " & quoted form of logPath
@@ -144,7 +144,7 @@ EOF
     # 修改 Info.plist 后重新做 ad-hoc 签名，避免原签名失效导致无法启动
     codesign --force --deep --sign - "$APP_PATH" >/dev/null 2>&1 || true
     # 记录生成时内嵌的项目路径，用于检测项目是否被移动
-    printf '%s' "$PROJECT_DIR" > "$APP_MARKER" 2>/dev/null || true
+    printf '%s' "scheduled-v2:$PROJECT_DIR" > "$APP_MARKER" 2>/dev/null || true
     return 0
 }
 
@@ -193,9 +193,13 @@ if [ "$DRY_RUN" = "1" ]; then
     # 说明信息走 stderr，stdout 只输出 plist，便于重定向/校验
     echo "以下内容将安装到: $DEST" >&2
     echo "启动器 Applet: $APP_PATH" >&2
-    echo "任务标签: $LABEL | 触发: 周一至周五 09:30–11:00 每半小时一次，之后整点至 15:00（系统时区 $(env -u TZ date +%Z)）" >&2
+    echo "任务标签: $LABEL | 触发: 周一至周五 09:30–15:00 每 15 分钟（系统时区 $(env -u TZ date +%Z)）" >&2
     cat "$RENDERED"
     exit 0
+fi
+
+if [ -t 0 ] && [ -z "${RAVEN_ARCHIVE_DIR:-}" ] && [ ! -f "$PROJECT_DIR/.raven-archive" ]; then
+    (cd "$PROJECT_DIR" && "${RAVEN_PYTHON:-python3}" configure_archive.py) || exit 1
 fi
 
 mkdir -p "$PROJECT_DIR/logs" 2>/dev/null || {
@@ -216,9 +220,8 @@ if [ "$REBUILD_APP" = "1" ]; then
     NEED_BUILD=1
 elif [ ! -d "$APP_PATH" ]; then
     NEED_BUILD=1
-elif [ -f "$APP_MARKER" ] && [ "$(cat "$APP_MARKER" 2>/dev/null)" != "$PROJECT_DIR" ]; then
-    echo "⚠ 检测到项目目录已变化（$(cat "$APP_MARKER" 2>/dev/null) → ${PROJECT_DIR}），重新生成启动器"
-    rm -rf "$APP_PATH"
+elif [ -f "$APP_MARKER" ] && [ "$(cat "$APP_MARKER" 2>/dev/null)" != "scheduled-v2:$PROJECT_DIR" ]; then
+    echo "⚠ 更新定时启动器或项目路径（可能需要重新允许桌面访问）"
     NEED_BUILD=1
 elif [ ! -f "$APP_MARKER" ]; then
     echo "⚠ 启动器缺少路径记录（可能是旧版本安装），重新生成以免路径错配"
@@ -273,8 +276,8 @@ fi
 echo "    plist:    $DEST"
 echo "    启动器:   $APP_PATH"
 echo "    项目目录: $PROJECT_DIR"
-echo "    计划:     每周一至周五 09:30、10:00、10:30、11:00、12:00、13:00、14:00、15:00（系统时区: $(env -u TZ date +%Z)）"
-echo "    重试:     每次一轮；当天数据完整后跳过；窗口外不补跑"
+echo "    计划:     每周一至周五 09:30–15:00 每 15 分钟（系统时区: $(env -u TZ date +%Z)）"
+echo "    重试:     每次一轮；名单不变不重抓；窗口外不补跑"
 echo "    抓取日志: $PROJECT_DIR/logs/raven_YYYYMMDD.log"
 echo "    启动器日志: $LAUNCHER_LOG"
 echo "    （launchd 的 stdout/stderr 日志只记录 /usr/bin/open 触发本身，抓取输出看上面的抓取日志）"

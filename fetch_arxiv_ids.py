@@ -325,7 +325,9 @@ def main():
 
     today = datetime.datetime.now().strftime('%Y-%m-%d')
     ts = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
-    out_path = args.out or os.path.join('public', f'RAVEN_IDS_{ts}.json')
+    from daily_archive import archive_root
+    root = archive_root() if not args.out else None
+    out_path = args.out or os.path.join(root / ts[:6] if root else 'public', f'RAVEN_IDS_{ts}.json')
     save_json(papers, subjects_counter, today, out_path, args.update_latest)
     print(f"Saved {len(papers)} papers to {out_path}")
 
