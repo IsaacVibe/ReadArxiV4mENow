@@ -15,19 +15,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DailyScheduleTests(unittest.TestCase):
-    def test_calendar_has_exactly_six_slots_per_weekday(self):
+    def test_calendar_has_exactly_eight_slots_per_weekday(self):
         data = plistlib.loads((ROOT / "automation/com.raven.arxiv.daily.plist.template").read_bytes())
         expected = {(d, h, m) for d in range(1, 6)
-                    for h, m in [(10, 30), (11, 0), (11, 30), (12, 0), (12, 30), (13, 0)]}
+                    for h, m in [(9, 30), (10, 0), (10, 30), (11, 0), (12, 0), (13, 0), (14, 0), (15, 0)]}
         slots = data["StartCalendarInterval"]
-        self.assertEqual(len(slots), 30)
+        self.assertEqual(len(slots), 40)
         self.assertEqual({(s["Weekday"], s["Hour"], s["Minute"]) for s in slots}, expected)
         self.assertNotIn("TZ", data["EnvironmentVariables"])
         self.assertEqual(data["ProgramArguments"][1], "__SCHEDULED_LAUNCH__")
 
     def test_window_boundaries_and_weekend(self):
-        cases = {"11029": False, "11030": True, "11100": True, "11259": True,
-                 "11300": True, "11301": False, "50900": False, "51300": True,
+        cases = {"10929": False, "10930": True, "11100": True, "11259": True,
+                 "11500": True, "11501": False, "50900": False, "51500": True,
                  "61030": False, "71030": False, "": False}
         for stamp, allowed in cases.items():
             result = subprocess.run(["/bin/bash", "-c", 'source "$1"; raven_schedule_allows "$2"',
@@ -37,7 +37,7 @@ class DailyScheduleTests(unittest.TestCase):
     def test_gate_uses_system_timezone_even_with_inherited_tz(self):
         with tempfile.TemporaryDirectory() as folder:
             date = Path(folder) / "date"
-            date.write_text('#!/bin/sh\n[ -z "${TZ+x}" ] || exit 2\necho 11301\n')
+            date.write_text('#!/bin/sh\n[ -z "${TZ+x}" ] || exit 2\necho 11501\n')
             date.chmod(0o755)
             result = subprocess.run(["/bin/bash", str(ROOT / "automation/scheduled_launch.sh"), "/missing.app"],
                                     env={**os.environ, "PATH": folder + ":/usr/bin:/bin", "TZ": "UTC"},
@@ -51,6 +51,7 @@ class DailyScheduleTests(unittest.TestCase):
             (project / "automation").mkdir()
             for name in ["run_daily.sh", "sync_latest.py"]:
                 shutil.copy2(ROOT / "automation" / name, project / "automation" / name)
+            (project / "research_report.py").write_text("from pathlib import Path\nwith Path('report-calls').open('a') as f: f.write('x')")
             shutil.copy2(ROOT / "daily_archive.py", project)
             (project / "fetch_arxiv_list.py").write_text('''from pathlib import Path
 import datetime, json
@@ -59,7 +60,7 @@ marker.write_text(marker.read_text() + 'x' if marker.exists() else 'x')
 ''' + ('''now = datetime.datetime.now()
 out = Path('public/archive') / now.strftime('%Y%m') / ('RAVEN_' + now.strftime('%Y%m%d') + '.json')
 out.parent.mkdir(parents=True, exist_ok=True)
-out.write_text(json.dumps({'date': now.date().isoformat(), 'total': 1, 'listingIds': ['2611.10001'], 'papers': [{'url': 'https://arxiv.org/abs/2611.10001', 'title': 'Test', 'summary': 'Complete', 'aiSummary': 'Keep me'}]}))
+out.write_text(json.dumps({'date': now.date().isoformat(), 'total': 1, 'listingScope': 'new-submissions', 'listingIds': ['2611.10001'], 'papers': [{'url': 'https://arxiv.org/abs/2611.10001', 'title': 'Test', 'summary': 'Complete', 'aiSummary': 'Keep me'}]}))
 ''' if success else "print('No papers found')\n"))
             env = {k: v for k, v in os.environ.items() if not k.startswith("RAVEN_")}
             env.update(RAVEN_PYTHON=sys.executable, RAVEN_NOTIFY="0", RAVEN_FALLBACK_RSS="0", RAVEN_EARLY_READING="0",
@@ -76,6 +77,7 @@ out.write_text(json.dumps({'date': now.date().isoformat(), 'total': 1, 'listingI
                 second = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=15)
                 self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
                 self.assertIn("幂等跳过", second.stdout)
+                self.assertEqual((project / "report-calls").read_text(), "xx")
                 self.assertEqual((project / "fetch-count").read_text(), "x")
                 self.assertEqual(hashlib.sha256(data.read_bytes()).hexdigest(), before)
 

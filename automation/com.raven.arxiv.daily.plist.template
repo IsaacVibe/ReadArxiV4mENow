@@ -10,7 +10,7 @@
   启动器是一个 Applet，首次运行时会请求一次「访问桌面文件夹」的权限，
   用户点「允许」后即可每天静默自动抓取。
 
-  触发规则：每周一至周五（Weekday 1..5）本地时间 10:30–13:00，每半小时一次；数据完整后跳过
+  触发规则：每周一至周五（Weekday 1..5）本地时间 09:30–11:00 每半小时一次，之后整点至 15:00；数据完整后跳过
 -->
 <plist version="1.0">
 <dict>
@@ -28,6 +28,16 @@
 	<array>
 		<dict>
 			<key>Weekday</key><integer>1</integer>
+			<key>Hour</key><integer>9</integer>
+			<key>Minute</key><integer>30</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key><integer>1</integer>
+			<key>Hour</key><integer>10</integer>
+			<key>Minute</key><integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key><integer>1</integer>
 			<key>Hour</key><integer>10</integer>
 			<key>Minute</key><integer>30</integer>
 		</dict>
@@ -38,22 +48,32 @@
 		</dict>
 		<dict>
 			<key>Weekday</key><integer>1</integer>
-			<key>Hour</key><integer>11</integer>
-			<key>Minute</key><integer>30</integer>
-		</dict>
-		<dict>
-			<key>Weekday</key><integer>1</integer>
 			<key>Hour</key><integer>12</integer>
 			<key>Minute</key><integer>0</integer>
 		</dict>
 		<dict>
 			<key>Weekday</key><integer>1</integer>
-			<key>Hour</key><integer>12</integer>
-			<key>Minute</key><integer>30</integer>
+			<key>Hour</key><integer>13</integer>
+			<key>Minute</key><integer>0</integer>
 		</dict>
 		<dict>
 			<key>Weekday</key><integer>1</integer>
-			<key>Hour</key><integer>13</integer>
+			<key>Hour</key><integer>14</integer>
+			<key>Minute</key><integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key><integer>1</integer>
+			<key>Hour</key><integer>15</integer>
+			<key>Minute</key><integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key><integer>2</integer>
+			<key>Hour</key><integer>9</integer>
+			<key>Minute</key><integer>30</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key><integer>2</integer>
+			<key>Hour</key><integer>10</integer>
 			<key>Minute</key><integer>0</integer>
 		</dict>
 		<dict>
@@ -68,22 +88,32 @@
 		</dict>
 		<dict>
 			<key>Weekday</key><integer>2</integer>
-			<key>Hour</key><integer>11</integer>
-			<key>Minute</key><integer>30</integer>
-		</dict>
-		<dict>
-			<key>Weekday</key><integer>2</integer>
 			<key>Hour</key><integer>12</integer>
 			<key>Minute</key><integer>0</integer>
 		</dict>
 		<dict>
 			<key>Weekday</key><integer>2</integer>
-			<key>Hour</key><integer>12</integer>
-			<key>Minute</key><integer>30</integer>
+			<key>Hour</key><integer>13</integer>
+			<key>Minute</key><integer>0</integer>
 		</dict>
 		<dict>
 			<key>Weekday</key><integer>2</integer>
-			<key>Hour</key><integer>13</integer>
+			<key>Hour</key><integer>14</integer>
+			<key>Minute</key><integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key><integer>2</integer>
+			<key>Hour</key><integer>15</integer>
+			<key>Minute</key><integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key><integer>3</integer>
+			<key>Hour</key><integer>9</integer>
+			<key>Minute</key><integer>30</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key><integer>3</integer>
+			<key>Hour</key><integer>10</integer>
 			<key>Minute</key><integer>0</integer>
 		</dict>
 		<dict>
@@ -98,22 +128,32 @@
 		</dict>
 		<dict>
 			<key>Weekday</key><integer>3</integer>
-			<key>Hour</key><integer>11</integer>
-			<key>Minute</key><integer>30</integer>
-		</dict>
-		<dict>
-			<key>Weekday</key><integer>3</integer>
 			<key>Hour</key><integer>12</integer>
 			<key>Minute</key><integer>0</integer>
 		</dict>
 		<dict>
 			<key>Weekday</key><integer>3</integer>
-			<key>Hour</key><integer>12</integer>
-			<key>Minute</key><integer>30</integer>
+			<key>Hour</key><integer>13</integer>
+			<key>Minute</key><integer>0</integer>
 		</dict>
 		<dict>
 			<key>Weekday</key><integer>3</integer>
-			<key>Hour</key><integer>13</integer>
+			<key>Hour</key><integer>14</integer>
+			<key>Minute</key><integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key><integer>3</integer>
+			<key>Hour</key><integer>15</integer>
+			<key>Minute</key><integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key><integer>4</integer>
+			<key>Hour</key><integer>9</integer>
+			<key>Minute</key><integer>30</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key><integer>4</integer>
+			<key>Hour</key><integer>10</integer>
 			<key>Minute</key><integer>0</integer>
 		</dict>
 		<dict>
@@ -128,22 +168,32 @@
 		</dict>
 		<dict>
 			<key>Weekday</key><integer>4</integer>
-			<key>Hour</key><integer>11</integer>
-			<key>Minute</key><integer>30</integer>
-		</dict>
-		<dict>
-			<key>Weekday</key><integer>4</integer>
 			<key>Hour</key><integer>12</integer>
 			<key>Minute</key><integer>0</integer>
 		</dict>
 		<dict>
 			<key>Weekday</key><integer>4</integer>
-			<key>Hour</key><integer>12</integer>
-			<key>Minute</key><integer>30</integer>
+			<key>Hour</key><integer>13</integer>
+			<key>Minute</key><integer>0</integer>
 		</dict>
 		<dict>
 			<key>Weekday</key><integer>4</integer>
-			<key>Hour</key><integer>13</integer>
+			<key>Hour</key><integer>14</integer>
+			<key>Minute</key><integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key><integer>4</integer>
+			<key>Hour</key><integer>15</integer>
+			<key>Minute</key><integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key><integer>5</integer>
+			<key>Hour</key><integer>9</integer>
+			<key>Minute</key><integer>30</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key><integer>5</integer>
+			<key>Hour</key><integer>10</integer>
 			<key>Minute</key><integer>0</integer>
 		</dict>
 		<dict>
@@ -158,22 +208,22 @@
 		</dict>
 		<dict>
 			<key>Weekday</key><integer>5</integer>
-			<key>Hour</key><integer>11</integer>
-			<key>Minute</key><integer>30</integer>
-		</dict>
-		<dict>
-			<key>Weekday</key><integer>5</integer>
 			<key>Hour</key><integer>12</integer>
 			<key>Minute</key><integer>0</integer>
 		</dict>
 		<dict>
 			<key>Weekday</key><integer>5</integer>
-			<key>Hour</key><integer>12</integer>
-			<key>Minute</key><integer>30</integer>
+			<key>Hour</key><integer>13</integer>
+			<key>Minute</key><integer>0</integer>
 		</dict>
 		<dict>
 			<key>Weekday</key><integer>5</integer>
-			<key>Hour</key><integer>13</integer>
+			<key>Hour</key><integer>14</integer>
+			<key>Minute</key><integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key><integer>5</integer>
+			<key>Hour</key><integer>15</integer>
 			<key>Minute</key><integer>0</integer>
 		</dict>
 	</array>

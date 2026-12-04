@@ -31,3 +31,6 @@ __pycache__/
 # Local research arrays and generated shortcuts
 *.npy
 *.shortcut
+
+# Locally generated reading reports
+/reports/

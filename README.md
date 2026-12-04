@@ -58,7 +58,7 @@ VITE_LLM_API_KEY=
 <details>
 <summary><strong>正式目录还没发布：「抢先阅读」怎么工作？</strong></summary>
 
-`ArxivExplorer`、`bash start_app.sh` 和定时抓取都会先查当天的 arXiv 正式目录。目录尚未就绪时，默认通过官方 OAI-PMH 接口寻找符合投稿时段的天文首次投稿；找到候选后，左栏标题变为「抢先阅读」。没有新候选时再查当天官方 RSS。如果仍无当天数据，网页可继续打开已有的最近一期。
+`ArxivExplorer`、`bash start_app.sh` 和定时抓取都只收录 `astro-ph` 当日页 **New submissions** 分组的新稿，不收交叉投稿或修订。目录尚未就绪时，默认通过官方 OAI-PMH 接口寻找主分类为天文、只有 v1 且首次投稿落在本轮时段的候选；找到候选后，左栏标题变为「抢先阅读」。没有新候选时再查当天官方 RSS。如果仍无当天数据，网页可继续打开已有的最近一期。
 
 下次手动启动会重新核对正式名单，补齐缺失论文和摘要。正式收录的论文按 arXiv ID 继承一句话摘要和精选；未收录的候选不留在正式论文列表中。已有的抢先版概览连同原编号保留，避免旧引用错指论文。OAI 中旧稿的修订不会触发回写历史归档。要单次关闭抢先阅读，可运行 `RAVEN_EARLY_READING=0 bash start_app.sh`。
 
@@ -67,15 +67,17 @@ VITE_LLM_API_KEY=
 <details>
 <summary><strong>macOS 工作日定时抓取，以及手动补抓</strong></summary>
 
-运行 `bash automation/install.sh` 并按系统提示授权。工作日按本地时间 **10:30 至 13:00** 每半小时检查一次；当天数据完整后，后续检查跳过。需要停用时运行 `bash automation/uninstall.sh`。
+运行 `bash automation/install.sh` 并按系统提示授权。工作日按本地时间 **09:30、10:00、10:30、11:00** 检查，之后每小时一次，最后一次为 **15:00**；当天数据完整后，后续检查跳过。需要停用时运行 `bash automation/uninstall.sh`。
 
 在已激活的 Python 环境中，也可以手动指定来源：
 
 ```bash
-python fetch_arxiv_list.py --date YYYYMMDD       # 复查仍在 arXiv 周列表中的指定日期
+python fetch_arxiv_list.py --date YYYYMMDD       # 核对该日新稿；过期日期须已有经 New submissions 确认的名单
 python fetch_arxiv.py                            # 抓取官方 RSS
 python fetch_arxiv_ids.py 2402.07716 2503.23047   # 按 ID 生成单独的论文 JSON
 ```
+
+遇到 `CERTIFICATE_VERIFY_FAILED` 时，多次重试同一连接通常无效。在手动抓取所用的 Python 环境中运行 `python3 -m pip install -r requirements.txt`。macOS 的 Python 3.10+ 安装依赖后使用系统证书验证；若单位要求专用 CA，可用 `--ca-bundle` 指向 IT 提供的 PEM 文件，无需关闭验证。
 
 如果启动器找不到 npm，可用 `RAVEN_NODE_BIN` 指定包含 `node` 和 `npm` 的目录。网页启动日志在 `logs/web.log`。
 
@@ -94,3 +96,11 @@ python fetch_arxiv_ids.py 2402.07716 2503.23047   # 按 ID 生成单独的论文
 顶栏会显示「自动保存」「已保存」或「请导出保存」。旧归档如果已有概览但没有精选，可在「今日亮点」里点「补选领域精选」，无需重新生成概览。
 
 </details>
+
+## 研究午报
+
+工作日 12:00 这轮抓取结束后，后台使用 `.env` 中的 `VITE_LLM_BASE_URL`、`VITE_LLM_MODEL` 和 `VITE_LLM_API_KEY`，无需打开网页。只向模型发送论文标题、分类、arXiv ID 和公开摘要，不读取私人笔记或对话。上午已抓齐也会生成。可在 `.env` 设 `RAVEN_REPORT_ENABLED=0` 关闭自动生成。
+
+`reports/YYYY-MM-DD/noon.md` 是不可覆盖的午间快照：先列 FRB / 脉冲星直接射电观测，再列 FRB 应用与脉冲星多波段，最后最多一篇跨领域实测精选。仅有抢先数据时标明待核对；无当日数据时写明未取得数据，不调用模型。机器中午休眠时，以中午后首次实际运行的数据为准。正式名单有变化时另写 `reviewed.md`，复用未变论文的分类，重新选择全日精选。模型失败不发布半篇报告，之后的运行可从已完成批次继续。手动生成或重试当天报告：`python3 research_report.py`（中午前手动执行也会固定当日快照）。
+
+默认输出与运行缓存均留在本地；可用 `RAVEN_REPORT_DIR` 自定义输出目录。RAVEN 不负责消息投递。

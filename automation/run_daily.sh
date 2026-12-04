@@ -3,16 +3,16 @@
 # RAVEN arXiv 每日自动抓取包装脚本
 #
 # 由 macOS launchd 任务 com.raven.arxiv.daily 在工作日（周一至周五）
-# 本地时间 10:30–13:00 每半小时自动调用；也可以随时手动执行：
+# 本地时间 09:30–11:00 每半小时自动调用，之后整点至 15:00；也可以随时手动执行：
 #
 #   bash automation/run_daily.sh
 #
 # 行为要点：
 #   1. 幂等：当天数据已存在且完整时直接跳过，不会覆盖历史文件；
 #   2. 数据源：优先抓 arXiv 列表页（fetch_arxiv_list.py），因为 RSS 每天只在
-#      美东时间午夜（北京时间 12:00/13:00）刷新，上午 10:30 时 RSS 还是前一天的；
+#      美东时间午夜（北京时间 12:00/13:00）刷新，上午 09:30 时 RSS 还是前一天的；
 #      若列表页没拿到当天数据，再快速尝试一次 RSS（fetch_arxiv.py）兜底；
-#   3. 默认每次只抓一轮；未成功由定时任务在下个半小时时点再次调用；
+#   3. 默认每次只抓一轮；未成功由定时任务在下个计划时点再次调用；
 #   4. 只认「当天的数据」为成功：抓不到就会继续重试；
 #   5. 抓取成功后同步 public/latest.json，保证前端总是指向最新数据；
 #   6. 全程写入 logs/raven_YYYYMMDD.log，并自动清理过期日志。
@@ -188,6 +188,13 @@ notify_result() { # $1=success|skip|failure  $2=正文
         log "已发送系统通知：[${title}] ${body}"
     else
         log "WARN：系统通知发送失败（不影响抓取结果）"
+    fi
+}
+
+finish_run() {
+    write_last_run "$@"
+    if ! "$PYTHON" "$PROJECT_DIR/research_report.py" --scheduled >>"$LOG_FILE" 2>&1; then
+        log "WARN：午报生成失败；抓取结果保留，可运行 python3 research_report.py 重试。"
     fi
 }
 
@@ -414,14 +421,14 @@ main() {
         total="${stats%%|*}"
         filled="${stats##*|}"
         notify_result skip "${TODAY_YMD_DASH} · ${total} 篇 · 摘要 ${filled}/${total}（已存在，跳过抓取）"
-        write_last_run skip ""
+        finish_run skip ""
         exit 0
     fi
 
     local attempt=1 rc=0 rc_rss=0 rc_oai=3
     while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
         # 主数据源：列表页（fetch_arxiv_list.py --date 今天）。
-        # RSS 要到北京时间 12:00/13:00 才刷新，所以不适合作为 10:30 的首选。
+        # RSS 要到北京时间 12:00/13:00 才刷新，所以不适合作为 09:30 的首选。
         log "第 $attempt/$MAX_ATTEMPTS 次尝试：fetch_arxiv_list.py --date ${TODAY_YMD}（arXiv 列表页）"
         # 子进程输出同时写入日志文件（tee），便于事后排查
         "$PYTHON" "$PROJECT_DIR/fetch_arxiv_list.py" --date "$TODAY_YMD" --max-retries "$FETCH_MAX_RETRIES" --timeout "$FETCH_TIMEOUT" 2>&1 | tee -a "$LOG_FILE"
@@ -454,7 +461,7 @@ main() {
             filled="${stats##*|}"
             duration_text="$(format_duration $(( $(date +%s) - START_EPOCH )))"
             notify_result success "${TODAY_YMD_DASH} · ${total} 篇 · 摘要 ${filled}/${total} · 第 ${attempt} 次尝试 · ${duration_text}"
-            write_last_run success ""
+            finish_run success ""
             exit 0
         fi
 
@@ -470,12 +477,12 @@ main() {
         RESULT_REASON="当日数据可阅读，尚待官方目录核对，下次继续复查"
         log "${TODAY_YMD_DASH}：${RESULT_REASON}"
         sync_latest
-        write_last_run unverified "$RESULT_REASON"
+        finish_run unverified "$RESULT_REASON"
         exit 0
     elif [ "$rc" = 3 ] && [ "$rc_oai" = 3 ] && { [ "$FALLBACK_RSS" = 0 ] || [ "$rc_rss" = 3 ]; }; then
         RESULT_REASON="arXiv 尚未发布当日论文；稍后可再次复查"
         log "$RESULT_REASON"
-        write_last_run pending "$RESULT_REASON"
+        finish_run pending "$RESULT_REASON"
         exit 0
     else
         RESULT_REASON="$(diagnose_failure)"
@@ -483,7 +490,7 @@ main() {
     log "FAILED：$MAX_ATTEMPTS 次尝试后仍未确认完整的 $TODAY_YMD_DASH 的数据（原因：${RESULT_REASON}）"
     log "排查建议：查看本日志中的网络报错；若 arXiv 当日休市（节假日）可忽略；也可手动运行 bash automation/run_daily.sh 复现"
     notify_result failure "${TODAY_YMD_DASH} · ${RESULT_REASON} · 详见 logs/raven_${TODAY_YMD}.log"
-    write_last_run failure "$RESULT_REASON"
+    finish_run failure "$RESULT_REASON"
     exit 1
 }
 

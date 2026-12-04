@@ -17,10 +17,10 @@ class Today(date):
         return cls(2026, 12, 2)
 
 
-def record(key, when='Mon, 30 Nov 2026 19:08:34 GMT', revision=False):
+def record(key, when='Mon, 30 Nov 2026 19:08:34 GMT', revision=False, categories='astro-ph.GA cs.LG'):
     v2 = '<version version="v2"><date>Tue, 1 Dec 2026 14:00:00 GMT</date></version>' if revision else ''
     return f'''<record><header><datestamp>2026-12-02</datestamp></header><metadata><arXivRaw>
-      <id>{key}</id><version version="v1"><date>{when}</date></version>{v2}<categories>cs.LG astro-ph.GA</categories>
+      <id>{key}</id><version version="v1"><date>{when}</date></version>{v2}<categories>{categories}</categories>
       <title>Paper {key}</title><abstract>Abstract</abstract><authors>A. Author</authors></arXivRaw></metadata></record>'''
 
 
@@ -39,7 +39,7 @@ class EarlyTests(unittest.TestCase):
                 if 'resumptionToken' in q:
                     self.assertEqual(q,{'verb':['ListRecords'],'resumptionToken':['next token']}); rows=record('2612.00003')
                 else:
-                    self.assertEqual(q['from'],[day]); self.assertEqual(q['until'],[day]); rows=(record('2612.00209') + record('2612.00002') + record('2609.33333','Mon, 28 Sep 2026 19:08:34 GMT') + record('2612.99999',revision=True) + '<resumptionToken>next token</resumptionToken>')
+                    self.assertEqual(q['from'],[day]); self.assertEqual(q['until'],[day]); rows=(record('2612.00209') + record('2612.00002') + record('2609.33333','Mon, 28 Sep 2026 19:08:34 GMT') + record('2612.88888',categories='cs.LG astro-ph.GA') + record('2612.99999',revision=True) + '<resumptionToken>next token</resumptionToken>')
                 return ('<OAI-PMH><ListRecords>'+rows+'</ListRecords></OAI-PMH>').encode()
             self.assertEqual(sync_today(fetch,lambda _:None),0)
             data,_=read_existing(day); self.assertTrue(data['earlyReading']); self.assertEqual(data['total'],2)

@@ -11,8 +11,8 @@ from urllib.request import Request
 from zoneinfo import ZoneInfo
 import xml.etree.ElementTree as ET
 
-from daily_archive import merge_save, paper_id, paths, read_existing
-from fetch_arxiv_list import create_opener, resolve_ca_bundle_path
+from daily_archive import has_new_roster, merge_save, paper_id, paths, read_existing
+from arxiv_tls import CertificateError, check_certificate_error, create_opener, resolve_ca_bundle_path
 
 ENDPOINT = 'https://oaipmh.arxiv.org/oai'
 
@@ -60,7 +60,10 @@ def candidates(day, fetch, wait=clock.sleep):
             except (TypeError, ValueError):
                 continue
             key = meta.findtext('{*}id') or ''
-            categories = [c for c in (meta.findtext('{*}categories') or '').split() if c.startswith('astro-ph.')]
+            fields = (meta.findtext('{*}categories') or '').split()
+            if not fields or not fields[0].startswith('astro-ph.'):
+                continue  # A secondary astro-ph category is a cross-list, not a new astro-ph submission.
+            categories = [c for c in fields if c.startswith('astro-ph.')]
             title, abstract, authors = (' '.join((meta.findtext('{*}'+k) or '').split()) for k in ('title','abstract','authors'))
             if categories and title and abstract and re.fullmatch(r'\d{4}\.\d{4,5}', key):
                 papers[key] = dict(title=title, summary=abstract, authors=[authors] if authors else [],
@@ -80,7 +83,7 @@ def sync_today(fetch, wait=clock.sleep):
     day = date.today()  # The runner already sets TZ; there is deliberately no historical --date option.
     stamp = day.isoformat()
     current, _ = read_existing(stamp)
-    if current.get('listingIds') or day.weekday() >= 5:
+    if has_new_roster(current) or current.get('listingIds') or day.weekday() >= 5:
         return 3
     papers = candidates(day, fetch, wait)
     known = {paper_id(p) for p in current.get('papers', [])}
@@ -105,11 +108,17 @@ def sync_today(fetch, wait=clock.sleep):
 
 
 if __name__ == '__main__':
-    opener = create_opener(resolve_ca_bundle_path(None), False)
     def fetch(url):
         with opener.open(Request(url, headers={'User-Agent': 'RAVEN/1.0 (arXiv daily metadata reader)'}), timeout=20) as response:
             return response.read()
     try:
+        opener = create_opener(resolve_ca_bundle_path(None), False)
         sys.exit(sync_today(fetch))
+    except CertificateError as error:
+        sys.exit(str(error))
     except (OSError, ValueError, ET.ParseError) as error:
+        try:
+            check_certificate_error(error)
+        except CertificateError as cert_error:
+            sys.exit(str(cert_error))
         sys.exit(f'抢先阅读暂不可用：{error}')

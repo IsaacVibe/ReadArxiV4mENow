@@ -1,7 +1,7 @@
 import urllib.request
 from urllib.error import HTTPError, URLError
 from html.parser import HTMLParser
-from daily_archive import complete, merge_save, paper_id, paths, read_existing
+from daily_archive import has_new_roster, complete, merge_save, paper_id, paths, read_existing
 from automation.sync_latest import main as sync_latest
 import datetime
 import os
@@ -12,7 +12,7 @@ import argparse
 import random
 import socket
 import http.client
-import ssl
+from arxiv_tls import CertificateError, check_certificate_error, create_opener, resolve_ca_bundle_path
 import xml.etree.ElementTree as ET
 from typing import Optional, Dict
 
@@ -111,6 +111,7 @@ def fetch_bytes_api(opener, url: str, max_retries: int = 6, timeout: int = 30, b
                 continue
             raise
         except (URLError, socket.timeout, ConnectionResetError, http.client.IncompleteRead, TimeoutError, OSError) as e:
+            check_certificate_error(e)
             last_err = e
             print(f"Error: {e}. Retrying (attempt {attempt+1}/{max_retries})...")
             backoff_sleep(attempt, backoff_base_s, backoff_max_s, jitter_s)
@@ -171,8 +172,7 @@ class ArxivListParser(HTMLParser):
         self.current_authors = []
         self.current_subject_text = []
         self.items = []
-        self.day_counts = {}
-        self.day_ids = {}
+        self.new_counts = {}
         self.abstract = []
         self.in_abstract = False
         self._capture_text = False
@@ -243,12 +243,11 @@ class ArxivListParser(HTMLParser):
             dt = parse_h3_any_date(txt)
             if dt:
                 self.current_date = dt
+            self.current_listing_type = parse_h3_listing_type(txt)
+            if self.current_listing_type == 'new' and self.current_date:
                 counts = re.search(r'showing\s+(\d+)\s+of\s+(\d+)\s+entr(?:y|ies)', txt, re.I)
                 if counts:
-                    self.day_counts[dt] = tuple(map(int, counts.groups()))
-            listing_type = parse_h3_listing_type(txt)
-            if listing_type:
-                self.current_listing_type = listing_type
+                    self.new_counts[self.current_date] = tuple(map(int, counts.groups()))
             self.in_h3 = False
             return
 
@@ -278,10 +277,8 @@ class ArxivListParser(HTMLParser):
             self.in_abstract = False
 
         if tag == 'dd':
-            if self.current_id:
-                self.day_ids.setdefault(self.current_date, []).append(self.current_id)
-            effective_listing_type = self.current_item_listing_type or self.current_listing_type or 'new'
-            if self.current_id and effective_listing_type in ('new', 'cross'):
+            effective_listing_type = self.current_item_listing_type or self.current_listing_type
+            if self.current_id and effective_listing_type not in ('cross', 'replace'):
                 title = self.current_title or ''
                 subjects_raw = ' '.join(self.current_subject_text).strip()
                 subjects_raw = re.sub(r'\s+', ' ', subjects_raw)
@@ -410,32 +407,6 @@ def backoff_sleep(attempt: int, base_s: float, max_s: float, jitter_s: float):
     time.sleep(t)
 
 
-def resolve_ca_bundle_path(cli_ca_bundle: Optional[str]) -> Optional[str]:
-    if cli_ca_bundle:
-        return cli_ca_bundle
-    env_path = os.environ.get('RAVEN_SSL_CA_BUNDLE') or os.environ.get('SSL_CERT_FILE')
-    if env_path:
-        return env_path
-    try:
-        import certifi
-        return certifi.where()
-    except Exception:
-        return None
-
-
-def create_ssl_context(ca_bundle_path: Optional[str], insecure: bool) -> ssl.SSLContext:
-    if insecure:
-        return ssl._create_unverified_context()
-    if ca_bundle_path:
-        return ssl.create_default_context(cafile=ca_bundle_path)
-    return ssl.create_default_context()
-
-
-def create_opener(ca_bundle_path: Optional[str], insecure: bool):
-    ctx = create_ssl_context(ca_bundle_path, insecure)
-    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx))
-
-
 def fetch_bytes(opener, url: str, max_retries: int = 6, timeout: int = 30, backoff_base_s: float = 2.0, backoff_max_s: float = 60.0, jitter_s: float = 1.0) -> bytes:
     headers = {
         'User-Agent': 'RAVEN/1.0 (Python/urllib)',
@@ -456,6 +427,7 @@ def fetch_bytes(opener, url: str, max_retries: int = 6, timeout: int = 30, backo
                 continue
             raise
         except (URLError, socket.timeout, ConnectionResetError, http.client.IncompleteRead, TimeoutError, OSError) as e:
+            check_certificate_error(e)
             last_err = e
             print(f"Error: {e}. Retrying (attempt {attempt+1}/{max_retries})...")
             backoff_sleep(attempt, backoff_base_s, backoff_max_s, jitter_s)
@@ -520,17 +492,26 @@ def sync_from_list(
         parser.close()
         return parser
 
-    parser = listing('pastweek')
-    day = target_date or next(iter(parser.day_counts), None)
-    counts = parser.day_counts.get(day)
-    seen = parser.day_ids.get(day, [])
-    if day and parser.day_counts and day > max(parser.day_counts):
-        raise ListingNotPublished(f'{day}：arXiv 周列表最新为 {max(parser.day_counts)}，目标日期尚未发布')
-    if not seen or counts != (len(seen), len(seen)) or len(set(seen)) != len(seen):
-        raise ValueError(f'{day or "最新日期"}：周列表尚未发布或条目与公布总数不符，无法确认完整')
-    items = [it for it in parser.items if it['date'] == day]
-    listing_ids = sorted(it['id'] for it in items)
+    parser = listing('new')
+    day = target_date or parser.current_date
+    if not day or not parser.current_date:
+        raise ValueError('当日页缺少公告日期，无法确认名单')
     data, _ = read_existing(day)
+    if day == parser.current_date:
+        items = [it for it in parser.items if it['date'] == day and it['listing_type'] == 'new']
+        listing_ids = sorted(it['id'] for it in items)
+        if parser.new_counts.get(day) != (len(items), len(items)) or len(set(listing_ids)) != len(items):
+            raise ValueError('New submissions 分组缺失、重复或不完整，保留已有工作区')
+    elif day < parser.current_date and has_new_roster(data):
+        # The weekly list mixes announcements. Use it only to repair metadata for
+        # a historical roster already certified against that day's New submissions.
+        listing_ids = sorted(data['listingIds'])
+        wanted = set(listing_ids)
+        items = [it for it in listing('pastweek').items if it['date'] == day and it['id'] in wanted]
+        if sorted(it['id'] for it in items) != listing_ids:
+            raise ValueError('周列表无法完整核对已保存的新稿名单，未修改归档')
+    else:
+        raise ListingNotPublished(f'{day}：当日页显示 {parser.current_date}，没有可核对的目标日期新稿名单')
     if complete(data, day) and listing_ids == data.get('listingIds') and paths(day)[1].exists():
         print(f'{day}：已核对 arXiv 列表，{len(listing_ids)} 篇均已保存，无需重写。')
         return True
@@ -553,14 +534,9 @@ def sync_from_list(
             cached_summary[arxiv_id] = (cached_map.get(arxiv_id, '').strip() or
                                         ((read_text_file(cache_path) or '').strip() if use_cache else ''))
 
-    # Today's /new page contains abstracts inline. One request can fill a whole day.
-    if day == next(iter(parser.day_counts)) and any(not cached_summary.get(i) for i in id_order):
-        try:
-            for item in listing('new').items:
-                if item['date'] == day and item['summary']:
-                    cached_summary[item['id']] = item['summary']
-        except (OSError, RuntimeError, ValueError) as e:
-            print(f'无法读取当日内嵌摘要，改用 API：{e}')
+    for item in items:
+        if item['summary']:
+            cached_summary[item['id']] = item['summary']
 
     api_meta: Dict[str, dict] = {}
     missing_ids = [i for i in id_order if not cached_summary.get(i)]
@@ -579,6 +555,8 @@ def sync_from_list(
                             write_text_file(os.path.join(abs_cache_dir, f'{mid}.txt'), cached_summary[mid])
                         if resume:
                             cached_map[mid] = cached_summary[mid]
+            except CertificateError:
+                raise
             except Exception as e:
                 print(f"Failed to fetch arXiv API batch ({bi}/{len(batches)}): {e}")
 
@@ -603,6 +581,8 @@ def sync_from_list(
                     cached_map[arxiv_id] = summary
                     if idx % 10 == 0:
                         save_resume_cache(resume_cache_path, cached_map)
+            except CertificateError:
+                raise
             except Exception as e:
                 print(f"Failed to fetch abstract for {arxiv_id}: {e}")
                 summary = ''

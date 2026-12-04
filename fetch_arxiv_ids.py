@@ -11,7 +11,7 @@ from html.parser import HTMLParser
 from urllib.error import HTTPError, URLError
 import socket
 import http.client
-import ssl
+from arxiv_tls import CertificateError, check_certificate_error, create_opener, resolve_ca_bundle_path
 from typing import Optional
 
 
@@ -200,6 +200,7 @@ def fetch_bytes(opener, url: str, max_retries: int = 6, timeout: int = 30) -> by
                 continue
             raise
         except (URLError, socket.timeout, ConnectionResetError, http.client.IncompleteRead, TimeoutError, OSError) as e:
+            check_certificate_error(e)
             last_err = e
             print(f"Error: {e}. Retrying (attempt {attempt+1}/{max_retries})...")
             backoff_sleep(attempt, 2.0, 60.0, 1.0)
@@ -212,32 +213,6 @@ def normalize_arxiv_id(s: str) -> Optional[str]:
     if m:
         return m.group(1)
     return None
-
-
-def resolve_ca_bundle_path(cli_ca_bundle: Optional[str]) -> Optional[str]:
-    if cli_ca_bundle:
-        return cli_ca_bundle
-    env_path = os.environ.get('RAVEN_SSL_CA_BUNDLE') or os.environ.get('SSL_CERT_FILE')
-    if env_path:
-        return env_path
-    try:
-        import certifi
-        return certifi.where()
-    except Exception:
-        return None
-
-
-def create_ssl_context(ca_bundle_path: Optional[str], insecure: bool) -> ssl.SSLContext:
-    if insecure:
-        return ssl._create_unverified_context()
-    if ca_bundle_path:
-        return ssl.create_default_context(cafile=ca_bundle_path)
-    return ssl.create_default_context()
-
-
-def create_opener(ca_bundle_path: Optional[str], insecure: bool):
-    ctx = create_ssl_context(ca_bundle_path, insecure)
-    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx))
 
 
 def read_ids_from_file(path: str) -> list[str]:
@@ -356,4 +331,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except CertificateError as error:
+        raise SystemExit(str(error))

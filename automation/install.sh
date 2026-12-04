@@ -2,7 +2,7 @@
 # =============================================================================
 # 安装 RAVEN 自动抓取任务（macOS launchd LaunchAgent）
 #
-#   bash automation/install.sh               # 安装并启用：工作日本地时间 10:30–13:00，每半小时检查
+#   bash automation/install.sh               # 安装并启用：工作日本地时间 09:30–11:00 每半小时检查，之后每小时至 15:00
 #   bash automation/install.sh --run-now     # 安装后立刻触发一次，并等待日志验证链路
 #   bash automation/install.sh --dry-run     # 只打印将要安装的 plist，不做任何修改
 #   bash automation/install.sh --rebuild-app # 重新生成启动器 Applet（权限可能需要重新允许）
@@ -49,7 +49,7 @@ usage() {
 
 说明:
   任务标签: com.raven.arxiv.daily
-  触发时间: 每周一至周五 10:30–13:00，每半小时一次（跟随系统时区）
+  触发时间: 每周一至周五 09:30–11:00 每半小时一次，之后整点至 15:00（跟随系统时区）
   当天数据已完整则跳过；超过窗口的休眠补跑也跳过。
   实际执行: automation/run_daily.sh（由启动器 Applet 调用）
 EOF
@@ -193,7 +193,7 @@ if [ "$DRY_RUN" = "1" ]; then
     # 说明信息走 stderr，stdout 只输出 plist，便于重定向/校验
     echo "以下内容将安装到: $DEST" >&2
     echo "启动器 Applet: $APP_PATH" >&2
-    echo "任务标签: $LABEL | 触发: 周一至周五 10:30–13:00，每半小时一次（系统时区 $(env -u TZ date +%Z)）" >&2
+    echo "任务标签: $LABEL | 触发: 周一至周五 09:30–11:00 每半小时一次，之后整点至 15:00（系统时区 $(env -u TZ date +%Z)）" >&2
     cat "$RENDERED"
     exit 0
 fi
@@ -273,7 +273,7 @@ fi
 echo "    plist:    $DEST"
 echo "    启动器:   $APP_PATH"
 echo "    项目目录: $PROJECT_DIR"
-echo "    计划:     每周一至周五 10:30、11:00、11:30、12:00、12:30、13:00（系统时区: $(env -u TZ date +%Z)）"
+echo "    计划:     每周一至周五 09:30、10:00、10:30、11:00、12:00、13:00、14:00、15:00（系统时区: $(env -u TZ date +%Z)）"
 echo "    重试:     每次一轮；当天数据完整后跳过；窗口外不补跑"
 echo "    抓取日志: $PROJECT_DIR/logs/raven_YYYYMMDD.log"
 echo "    启动器日志: $LAUNCHER_LOG"
@@ -312,5 +312,5 @@ if [ "$RUN_NOW" = "1" ]; then
     echo "   查看日志：tail -f \"$TODAY_LOG\""
 fi
 
-echo "提示: Mac 休眠时错过的任务在窗口内唤醒后可补跑；超过 13:00 跳过。手动运行不受窗口限制。"
+echo "提示: Mac 休眠时错过的任务在窗口内唤醒后可补跑；超过 15:00 跳过。手动运行不受窗口限制。"
 exit 0

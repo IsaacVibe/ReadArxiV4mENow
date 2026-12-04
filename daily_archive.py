@@ -38,10 +38,14 @@ def read_existing(day):
     return data, raw
 
 
+def has_new_roster(data):
+    return data.get('listingScope') == 'new-submissions' and isinstance(data.get('listingIds'), list)
+
+
 def complete(data, day):
     ids = data.get('listingIds')
     papers = data.get('papers', [])
-    if data.get('date') != day or not isinstance(ids, list) or not ids or data.get('total') != len(papers):
+    if data.get('date') != day or not has_new_roster(data) or data.get('total') != len(papers):
         return False
     def nonblank(value):
         return isinstance(value, str) and bool(value.strip())
@@ -75,14 +79,14 @@ def backup(path, raw):
 
 
 def merge_save(day, incoming, listing_ids=None, *, early=False):
-    if not incoming:
+    if not incoming and listing_ids != []:
         return False
     path, md = paths(day)
     data, raw = read_existing(day)  # Re-read after the network calls, including any new notes.
     official = set(listing_ids) if listing_ids is not None else None
     papers = list(data.get('papers', []))
     if early:
-        if day != date.today().isoformat() or data.get('listingIds'):
+        if day != date.today().isoformat() or has_new_roster(data) or data.get('listingIds'):
             return False
         known = {paper_id(p) for p in papers}
         incoming = [p for p in incoming if paper_id(p) not in known]
@@ -92,13 +96,13 @@ def merge_save(day, incoming, listing_ids=None, *, early=False):
     previous_urls = [p['url'] for p in papers]
     removed = set()
     if official is not None:
-        if not official or not official <= {paper_id(p) for p in papers + incoming}:
+        if not official <= {paper_id(p) for p in papers + incoming}:
             raise ValueError('官方目录不完整，保留已有工作区')
         if any(paper_id(p) not in official for p in incoming):
             raise ValueError('收到目录以外的论文，保留已有工作区')
         removed = {paper_id(p) for p in papers} - official
         papers = [p for p in papers if paper_id(p) in official]
-    elif data.get('listingIds'):
+    elif has_new_roster(data) or data.get('listingIds'):
         # A limited scrape or RSS snapshot cannot change known membership.
         incoming = [p for p in incoming if paper_id(p) in data['listingIds']]
         if not incoming:
@@ -141,6 +145,7 @@ def merge_save(day, incoming, listing_ids=None, *, early=False):
     counter = Counter(cat for p in papers for cat in p['categories'])
     data.update(date=day, papers=papers, total=len(papers), subjects_counter=dict(counter.most_common()))
     if listing_ids is not None:
+        data['listingScope'] = 'new-submissions'
         data['listingIds'] = sorted(set(listing_ids))
     body = [f'# arXiv astro-ph 最新论文汇总 ({day})', '', f'**生成时间:** {datetime.now():%Y-%m-%d %H:%M:%S}', '', '## 数据统计', f'- **今日文章总数:** {len(papers)} 篇', '- **子领域数量分布:**']
     body.extend(f'  - `{cat}`: {n} 篇' for cat, n in counter.most_common())
@@ -164,7 +169,7 @@ if __name__ == '__main__':
     day = sys.argv[1]
     try:
         data, _ = read_existing(day)
-        ok = bool(data.get('listingIds')) if '--has-list' in sys.argv[2:] else complete(data, day)
+        ok = has_new_roster(data) if '--has-list' in sys.argv[2:] else complete(data, day)
     except (OSError, ValueError, TypeError, AttributeError):
         ok = False
     sys.exit(0 if ok else 1)

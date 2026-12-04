@@ -1,4 +1,5 @@
 """A fully abstracted RSS subset must not suppress reconciliation with the listing."""
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 from daily_archive import complete, merge_save, paths
 import fetch_arxiv_list as crawler
+from fetch_arxiv import fetch_latest_arxiv
 
 DAY = '2026-11-20'
 A, B = '2611.10001', '2611.10002'
@@ -21,7 +23,7 @@ def listing(ids, expected, section):
     rows = ''.join(f'<dt><a href="/abs/{key}">paper</a></dt><dd><div class="list-title">{key}</div>'
                    f'<p class="mathjax">Abstract {key}</p></dd>' for key in ids)
     heading = (f'Fri, 20 Nov 2026 (showing {len(ids)} of {expected} entries)' if section == 'pastweek'
-               else 'Showing new listings for Friday, 20 November 2026')
+               else f'Showing new listings for Friday, 20 November 2026</h3><h3>New submissions (showing {len(ids)} of {expected} entries)')
     return f'<dl><h3>{heading}</h3>{rows}</dl>'.encode()
 
 
@@ -50,7 +52,7 @@ class RecheckTests(unittest.TestCase):
     def test_rss_repair_then_recheck_for_later_additions(self):
         self.assertFalse(complete(self.original, DAY))
         self.assertEqual(self.run_sync([B], 1), (True, 1))
-        self.assertEqual(self.run_sync([A, B], 2), (True, 2))
+        self.assertEqual(self.run_sync([A, B], 2), (True, 1))
         data = json.loads(self.path.read_bytes())
         self.assertEqual(data['papers'][0], dict(self.original['papers'][0], summary='Abstract ' + B))
         self.assertEqual(data['papers'][1]['summary'], 'Abstract ' + A)
@@ -62,7 +64,7 @@ class RecheckTests(unittest.TestCase):
 
     def test_truncated_duplicate_or_offline_listing_preserves_both_files(self):
         before = self.path.read_bytes(), self.md.read_bytes()
-        for ids, count in [([A], 2), ([A, A], 2), ([], 0)]:
+        for ids, count in [([A], 2), ([A, A], 2), ([], 1)]:
             with self.assertRaises(ValueError):
                 self.run_sync(ids, count)
         with patch.object(crawler, 'fetch_bytes', side_effect=OSError('offline')), self.assertRaises(OSError):
@@ -76,6 +78,39 @@ class RecheckTests(unittest.TestCase):
         data = json.loads(self.path.read_bytes())
         data['papers'][-1] = paper('2611.39999', 'substituted')
         self.assertFalse(complete(data, DAY))
+
+    def test_only_explicit_new_section_can_certify_the_roster(self):
+        new = listing([A], 1, 'new').decode()
+        for heading, key in [('Cross submissions', B), ('Replacement submissions', '2611.99999')]:
+            new += f'<dl><h3>{heading} (showing 1 of 1 entries)</h3><dt><a href="/abs/{key}">ID</a></dt><dd></dd></dl>'
+        with patch.object(crawler, 'fetch_bytes', return_value=new.encode()):
+            self.assertTrue(crawler.sync_from_list(target_date=DAY, use_cache=False, resume=False))
+        self.assertEqual(json.loads(self.path.read_bytes())['listingIds'], [A])
+        original = self.path.read_bytes()
+        with patch.object(crawler, 'fetch_bytes', return_value=listing([A, B], 2, 'pastweek')):
+            with self.assertRaises(ValueError):
+                crawler.sync_from_list(target_date=DAY)
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_rss_new_only_even_when_cross_has_astro_primary(self):
+        types = ['new','cross','replace','replace-cross','unknown']
+        items = ''.join(f'<item><arxiv:announce_type>{kind}</arxiv:announce_type><title>{kind}</title>'
+                        f'<link>https://arxiv.org/abs/2611.1000{i}</link><description>Abstract: Test</description>'
+                        '<category>astro-ph.GA</category></item>' for i,kind in enumerate(types))
+        feed = ('<rss xmlns:arxiv="http://arxiv.org/schemas/atom"><channel>'
+                '<pubDate>Fri, 20 Nov 2026 00:00:00 GMT</pubDate>'+items+'</channel></rss>')
+        from unittest.mock import Mock
+        papers, _, day = fetch_latest_arxiv(Mock(open=lambda *args, **kw: BytesIO(feed.encode())))
+        self.assertEqual(day, DAY)
+        self.assertEqual([p['title'] for p in papers], ['new'])
+
+    def test_explicit_zero_new_is_not_a_missing_section(self):
+        self.assertEqual(self.run_sync([], 0), (True, 1))
+        data = json.loads(self.path.read_bytes())
+        self.assertTrue(complete(data, DAY))
+        self.assertEqual(data['papers'], [])
+        self.assertTrue(merge_save(DAY, [paper(A, 'RSS')]))
+        self.assertEqual(json.loads(self.path.read_bytes())['papers'], [])
 
     def test_rss_only_is_provisional(self):
         self.assertFalse(merge_save(DAY, [paper(A, 'RSS abstract')]))

@@ -7,7 +7,7 @@
 #
 # 它会：
 #   1. 检查 macOS / Python 3.9+；
-#   2. 按需安装 requirements.txt（certifi）；
+#   2. 按需安装 requirements.txt（HTTPS 证书依赖）；
 #   3. 调用 automation/install.sh 生成启动器 Applet 并注册 launchd 任务；
 #   4. 重新编译 ArxivExplorer.app（自动定位本机项目路径，不写死用户名）；
 #   5. 可选：--with-web 安装前端依赖；
@@ -60,8 +60,8 @@ if ! "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' 2>/
 fi
 echo "Python: $PY ($("$PY" --version 2>&1))"
 
-if ! "$PY" -c 'import certifi' 2>/dev/null; then
-    echo "提示: 未检测到 certifi，尝试安装 requirements.txt ..."
+if ! "$PY" -c 'import certifi, sys; sys.version_info < (3, 10) or __import__("truststore")' 2>/dev/null; then
+    echo "提示: 未检测到所需的 HTTPS 证书依赖，尝试安装 requirements.txt ..."
     "$PY" -m pip install --user -q -r requirements.txt 2>/dev/null \
         || echo "WARN: 自动安装失败，可稍后手动执行：$PY -m pip install -r requirements.txt"
 fi
@@ -104,9 +104,9 @@ fi
 echo
 echo "=========================================================="
 echo "下一步："
-echo "1. 第一次触发（10:30 或手动 bash automation/install.sh --run-now）时，"
+echo "1. 第一次触发（09:30 或手动 bash automation/install.sh --run-now）时，"
 echo "   系统会询问「RAVENAutomation 想要访问你的桌面文件夹」，点「允许」即可。"
-echo "2. 以后每个工作日本地时间 10:30–13:00 每半小时检查，数据完整后跳过。"
+echo "2. 以后每个工作日本地时间 09:30–11:00 每半小时检查，之后整点至 15:00，数据完整后跳过。"
 if [ "$WITH_WEB" = "1" ]; then
     echo "3. 网页依赖已安装：双击 ArxivExplorer.app 即可抓取（如需要）+ 启动网页。"
 else
